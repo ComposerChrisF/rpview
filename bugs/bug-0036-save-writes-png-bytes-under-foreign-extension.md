@@ -10,7 +10,7 @@
 Two halves that combine into a silent wrong-format save:
 
 1. When any processing is active, `handle_save_file_impl` builds the suggested filename from `default_save_format`.  The default is `SameAsLoaded`, which reuses the loaded file’s extension verbatim — including `gif`, `ico`, and `svg`, formats the save encoder does not support.
-2. `save_dynamic_image_to_path` matches on extension: `png`, `jpg/jpeg`, `bmp`, `tiff/tif`, `webp` — and the catch-all arm silently encodes **PNG**: `_ => image_data.save_with_format(&temp_path, image::ImageFormat::Png)`.  It then reports success.
+2. `save_dynamic_image_to_path` matches on extension: `png`, `jpg/jpeg`, `bmp`, `tiff/tif`, `webp`, `tga` — and the catch-all arm silently encodes **PNG**: `_ => image_data.save_with_format(&temp_path, image::ImageFormat::Png)`.  It then reports success.
 
 So out of the box: open `anim.gif`, nudge brightness (`filters_active` becomes true), press `Cmd+S`, accept the suggested `anim_filtered.gif` — the app writes a PNG bitstream into a `.gif` file and prints “Image saved”.  Same for `.svg` (a raster PNG in a `.svg` file) and `.ico`.  Downstream tools that trust the extension then fail or misbehave, far from the cause.  The save-dialog format filters do not prevent this: the suggested name is pre-filled and `rfd` will happily return it.
 
@@ -42,8 +42,8 @@ Manual repro: `rpview anim.gif` → press `=` on brightness (or any filter) → 
 
 Two coordinated changes:
 
-1. **Suggested name:** in `handle_save_file_impl`, when `SameAsLoaded` resolves to an extension outside the writable set (`png/jpg/jpeg/bmp/tiff/tif/webp`), fall back to `png` for the suggested extension.  Loaded-as-GIF, saved-as-PNG is the honest default; the user can still pick another format in the dialog.
-2. **Encoder:** replace the `_ =>` arm in `save_dynamic_image_to_path` with an error naming the extension and the supported set (`Err(format!("Unsupported save format: .{extension} (supported: png, jpg, bmp, tiff, webp)"))`).  GIF could alternatively be added as a real single-frame `ImageFormat::Gif` encode — worth doing since GIF sources are common here — but the catch-all must error either way.
+1. **Suggested name:** in `handle_save_file_impl`, when `SameAsLoaded` resolves to an extension outside the writable set (`png/jpg/jpeg/bmp/tiff/tif/webp/tga`), fall back to `png` for the suggested extension.  Loaded-as-GIF, saved-as-PNG is the honest default; the user can still pick another format in the dialog.
+2. **Encoder:** replace the `_ =>` arm in `save_dynamic_image_to_path` with an error naming the extension and the supported set (`Err(format!("Unsupported save format: .{extension} (supported: png, jpg, bmp, tiff, webp, tga)"))`).  GIF could alternatively be added as a real single-frame `ImageFormat::Gif` encode — worth doing since GIF sources are common here — but the catch-all must error either way.
 
 (See the companion bug on save-error visibility: today this error would only reach stderr.  Both fixes are needed for the user to actually see it.)
 

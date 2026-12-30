@@ -17,7 +17,7 @@ with minimal UI distractions.
 
 ## Supported Formats
 
-PNG, JPEG, BMP, GIF (animated), TIFF, ICO, WebP (animated), SVG
+PNG, JPEG, BMP, GIF (animated), TIFF, ICO, WebP (animated), SVG, TGA
 
 SVGs are re-rasterized at the current zoom level for always-crisp vector
 display.  Large SVGs use viewport-only rendering with padding for performance.

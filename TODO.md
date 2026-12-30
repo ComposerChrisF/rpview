@@ -66,6 +66,7 @@ Animation: `bug-0028` (manual frame step hits uncached frames), `bug-0061` (zero
 SVG: `bug-0056` (re-raster ignores Retina scale factor), `bug-0057` (temp PNG leak).
 Windows/Linux: `bug-0059` (viewport/mouse math off by the 28 px menu bar), `bug-0029` (menu labels and missing items).
 Input/flow: `bug-0030` (drop and “Open With” not gated by modals).
+Loading: `bug-0064` (an image whose header reads but whose pixels do not decode shows a blank window, not the error overlay).
 
 ### Phase E — Low-severity fixes and cleanups
 
@@ -77,6 +78,10 @@ Input/flow: `bug-0030` (drop and “Open With” not gated by modals).
 - [ ] `bug-0051` — regenerate docs/SETTINGS.md from the (post-fix) schema; mark SETTINGS_DESIGN/STATUS historical
 
 **Why F is last:** these docs must describe the app as it exists _after_ Phases C–E (Esc semantics, dead settings removed or implemented, corrupt-file behavior restored).  Writing them earlier means writing them twice.
+
+## Dependencies Held Back
+
+- [ ] **`image` stays at 0.25.9 until `tiff` is fixed past 0.11.3.**  `image` 0.25.10 requires `tiff` 0.11, and `tiff` 0.11.3 scrambles an RGB TIFF that has an unspecified extra channel (`ExtraSamples = 0`) and a horizontal predictor: it drops the extra sample from each row and only then undoes the predictor, still counting four samples (`tiff-0.11.3/src/decoder/image.rs`, the `compact_photometric_bytes` call ahead of `fix_endianness_and_predict`).  Such files open correctly today.  When a fixed `tiff` is out, take the newer `image`: it decodes 15- and 16-bit TGAs and no longer mis-sizes a true-color TGA that carries a palette, so `TgaHeader::has_palette_the_decoder_mis_sizes` in `src/utils/image_loader.rs`, its tests, and the 15/16-bit line in `docs/TROUBLESHOOTING.md` can go.  Check a planar CMYK TIFF then, too (`bug-0064`).
 
 ## Progress Overview
 

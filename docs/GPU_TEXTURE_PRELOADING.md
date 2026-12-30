@@ -49,7 +49,7 @@ self.viewer.set_preload_paths(preload_paths);
 for preload_path in &self.preload_paths {
     if preload_path.exists() {
         container = container.child(
-            img(preload_path.clone())
+            img(file_image_source(preload_path))
                 .w(px(zoomed_width))      // Full size forces texture load
                 .h(px(zoomed_height))
                 .absolute()

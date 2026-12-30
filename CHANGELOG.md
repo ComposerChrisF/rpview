@@ -5,6 +5,19 @@ All notable changes to RPView will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.31.0] - 2026-12-29
+
+### Added
+- **TGA (Truevision Targa) images open**, including RLE-compressed and color-mapped files and upper-case `.TGA`; they preload, filter, sort and filter by type (a new TGA type group), and save like the other formats.  GPUI’s own loader cannot identify a TGA (the format has no signature), so rpview decodes it itself and hands GPUI the pixels.  A 32-bit TGA whose header declares no alpha bits is shown opaque (its fourth byte is padding, often zero in game screenshots); one that declares alpha keeps it.  `.tga` is added to the macOS, Windows-installer and Linux file associations.
+- **Saving a TGA.**  A processed TGA saved under a `.tga` name is written as a real TGA, and the save dialog has a TGA filter.
+
+### Changed
+- **`load_image` picks the format from the file’s content** and falls back to the extension, as the dimension read and GPUI’s display already did.  It is used by filters, the GPU pipeline, slots, nearest-neighbor zoom, and save, so a file whose extension does not match its content now works in those paths too.
+- **`image` is pinned to exactly 0.25.9.**  0.25.10 would fix a TGA decoder fault but requires tiff 0.11, and tiff 0.11.3 scrambles RGB TIFFs that have an unspecified extra channel and a horizontal predictor.  Until that is fixed upstream, a true-color TGA carrying an unused palette of a different depth is refused with an error (0.25.9 would panic or scramble it), and 15- and 16-bit TGAs are not supported.  See `TODO.md` § Dependencies Held Back.
+
+### Filed
+- **bug-0064** (it predates this change): an image whose header reads but whose pixels do not decode shows a blank window instead of the error overlay.
+
 ## [0.30.4] - 2026-11-17
 
 ### Fixed

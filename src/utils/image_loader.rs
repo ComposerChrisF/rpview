@@ -227,10 +227,83 @@ pub fn load_image(path: &Path) -> AppResult<DynamicImage> {
         return Err(AppError::FileNotFound(path.to_path_buf()));
     }
 
-    // Try to load the image
-    image::open(path).map_err(|e| {
+    let load_error = |e: &dyn std::fmt::Display| {
         AppError::ImageLoadError(path.to_path_buf(), format!("Failed to load image: {}", e))
-    })
+    };
+
+    // Pick the format as `get_image_dimensions` does: from the file's
+    // leading bytes, and from the extension only when those say nothing (as
+    // for a TGA, which has no signature).
+    let reader = image::ImageReader::open(path)
+        .and_then(|reader| reader.with_guessed_format())
+        .map_err(|e| load_error(&e))?;
+    let tga_header = if reader.format() == Some(image::ImageFormat::Tga) {
+        Some(checked_tga_header(path)?)
+    } else {
+        None
+    };
+    let image = reader.decode().map_err(|e| load_error(&e))?;
+
+    // The decoder reads a 32-bit TGA's fourth byte as alpha even when the
+    // header declares no alpha bits, where that byte is only padding.  Game
+    // screenshots often leave it at zero, which would show an empty window.
+    if let Some(header) = tga_header
+        && image.color().has_alpha()
+        && !header.declares_alpha()
+    {
+        return Ok(DynamicImage::ImageRgb8(image.to_rgb8()));
+    }
+    Ok(image)
+}
+
+/// The 18-byte header of a TGA file, read apart from the `image` crate's
+/// decoder for the two things that decoder does not get from it.
+struct TgaHeader([u8; 18]);
+
+impl TgaHeader {
+    fn read(path: &Path) -> std::io::Result<Self> {
+        use std::io::Read;
+
+        let mut header = [0u8; 18];
+        std::fs::File::open(path)?.read_exact(&mut header)?;
+        Ok(Self(header))
+    }
+
+    /// Whether the header declares alpha bits per pixel: the low four bits
+    /// of the image descriptor, its last byte.
+    fn declares_alpha(&self) -> bool {
+        self.0[17] & 0x0F != 0
+    }
+
+    /// Whether this is a true-color or grayscale file that also carries a
+    /// palette whose entries are not the size of its pixels.  The format
+    /// allows the unused palette, but `image` 0.25.9 takes the pixel layout
+    /// from it, and then panics or returns scrambled pixels.  0.25.10 fixes
+    /// that; `TODO.md` § Dependencies Held Back says why it is not taken.
+    fn has_palette_the_decoder_mis_sizes(&self) -> bool {
+        let [palette_present, image_type] = [self.0[1], self.0[2]];
+        let [palette_entry_bits, pixel_bits] = [self.0[7], self.0[16]];
+        let color_mapped = matches!(image_type, 1 | 9);
+        !color_mapped && palette_present == 1 && palette_entry_bits != pixel_bits
+    }
+}
+
+/// Read the header of the TGA at `path`, refusing a file that the decoder
+/// would mis-size (see `TgaHeader::has_palette_the_decoder_mis_sizes`).
+fn checked_tga_header(path: &Path) -> AppResult<TgaHeader> {
+    let header = TgaHeader::read(path).map_err(|e| {
+        AppError::ImageLoadError(
+            path.to_path_buf(),
+            format!("Failed to read TGA header: {}", e),
+        )
+    })?;
+    if header.has_palette_the_decoder_mis_sizes() {
+        return Err(AppError::ImageLoadError(
+            path.to_path_buf(),
+            "Unsupported TGA: it carries a palette whose depth differs from its pixels".to_string(),
+        ));
+    }
+    Ok(header)
 }
 
 /// Get image dimensions without fully loading the image
@@ -250,6 +323,10 @@ pub fn get_image_dimensions(path: &Path) -> AppResult<(u32, u32)> {
             format!("Failed to guess image format: {}", e),
         )
     })?;
+
+    if reader.format() == Some(image::ImageFormat::Tga) {
+        checked_tga_header(path)?;
+    }
 
     let dimensions = reader.into_dimensions().map_err(|e| {
         AppError::ImageLoadError(
@@ -303,6 +380,194 @@ mod tests {
         let (w, h) = get_image_dimensions(&path).unwrap();
         assert_eq!(w, 37);
         assert_eq!(h, 53);
+    }
+
+    /// Image descriptor byte: top-left origin, no alpha bits declared.
+    const TGA_NO_ALPHA_BITS: u8 = 0x20;
+    /// Image descriptor byte: top-left origin, 8 alpha bits declared.
+    const TGA_8_ALPHA_BITS: u8 = 0x28;
+
+    /// Write an uncompressed 32-bit TGA, one row of the given B G R X
+    /// quadruples, with `descriptor` as its image descriptor byte.
+    fn write_tga32(path: &Path, descriptor: u8, bgrx: &[u8]) {
+        let width = (bgrx.len() / 4) as u16;
+        let mut bytes = vec![0u8; 18];
+        bytes[2] = 2; // uncompressed true-color
+        bytes[12..14].copy_from_slice(&width.to_le_bytes());
+        bytes[14..16].copy_from_slice(&1u16.to_le_bytes());
+        bytes[16] = 32; // bits per pixel
+        bytes[17] = descriptor;
+        bytes.extend_from_slice(bgrx);
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn tga_loads_by_extension_in_either_case() {
+        // TGA has no signature, so the format comes from the extension alone.
+        let dir = tempfile::TempDir::new().unwrap();
+        for name in ["shot.tga", "SHOT2.TGA"] {
+            let path = dir.path().join(name);
+            image::RgbImage::from_pixel(5, 3, image::Rgb([10, 20, 30]))
+                .save_with_format(&path, image::ImageFormat::Tga)
+                .unwrap();
+
+            assert_eq!(get_image_dimensions(&path).unwrap(), (5, 3));
+            let loaded = load_image(&path).unwrap().to_rgba8();
+            assert_eq!(loaded.dimensions(), (5, 3));
+            assert_eq!(loaded.get_pixel(4, 2).0, [10, 20, 30, 255]);
+        }
+    }
+
+    #[test]
+    fn tga_declaring_no_alpha_bits_loads_opaque() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("padding.tga");
+        // The fourth byte is padding here, whatever it holds.
+        write_tga32(&path, TGA_NO_ALPHA_BITS, &[30, 20, 10, 0, 60, 50, 40, 7]);
+
+        let loaded = load_image(&path).unwrap();
+        assert!(!loaded.color().has_alpha());
+        let loaded = loaded.to_rgba8();
+        assert_eq!(loaded.get_pixel(0, 0).0, [10, 20, 30, 255]);
+        assert_eq!(loaded.get_pixel(1, 0).0, [40, 50, 60, 255]);
+    }
+
+    #[test]
+    fn tga_declaring_alpha_bits_keeps_its_alpha() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("alpha.tga");
+        write_tga32(&path, TGA_8_ALPHA_BITS, &[30, 20, 10, 0, 60, 50, 40, 128]);
+
+        let loaded = load_image(&path).unwrap().to_rgba8();
+        assert_eq!(loaded.get_pixel(0, 0).0, [10, 20, 30, 0]);
+        assert_eq!(loaded.get_pixel(1, 0).0, [40, 50, 60, 128]);
+    }
+
+    #[test]
+    fn tga_declaring_alpha_bits_stays_transparent_when_all_alpha_is_zero() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("transparent.tga");
+        write_tga32(&path, TGA_8_ALPHA_BITS, &[30, 20, 10, 0, 60, 50, 40, 0]);
+
+        let loaded = load_image(&path).unwrap().to_rgba8();
+        assert_eq!(loaded.get_pixel(0, 0).0, [10, 20, 30, 0]);
+        assert_eq!(loaded.get_pixel(1, 0).0, [40, 50, 60, 0]);
+    }
+
+    /// TGA image types.
+    const TGA_COLOR_MAPPED: u8 = 1;
+    const TGA_TRUE_COLOR: u8 = 2;
+    const TGA_COLOR_MAPPED_RLE: u8 = 9;
+    const TGA_TRUE_COLOR_RLE: u8 = 10;
+
+    /// Write a 4x4 true-color TGA of `pixel_bits` per pixel that also
+    /// carries an unused two-entry palette of `palette_entry_bits`.  The
+    /// pixels are written uncompressed, whatever `image_type` says.
+    fn write_true_color_tga_with_palette(
+        path: &Path,
+        image_type: u8,
+        palette_entry_bits: u8,
+        pixel_bits: u8,
+    ) {
+        let mut bytes = vec![0u8; 18];
+        bytes[1] = 1; // a palette is present
+        bytes[2] = image_type;
+        bytes[5] = 2; // palette length (low byte)
+        bytes[7] = palette_entry_bits;
+        bytes[12] = 4; // width
+        bytes[14] = 4; // height
+        bytes[16] = pixel_bits;
+        bytes[17] = TGA_NO_ALPHA_BITS;
+        bytes.extend(std::iter::repeat_n(
+            0u8,
+            2 * usize::from(palette_entry_bits / 8),
+        ));
+        let pixel = &[30u8, 20, 10, 0][..usize::from(pixel_bits / 8)];
+        bytes.extend_from_slice(&pixel.repeat(4 * 4));
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn true_color_tga_with_a_palette_of_another_depth_is_refused() {
+        // `image` 0.25.9 panics decoding the narrow-palette files (pixels
+        // wider than palette entries) and scrambles the wide-palette one.
+        let dir = tempfile::TempDir::new().unwrap();
+        for (name, image_type, palette_entry_bits, pixel_bits) in [
+            ("narrow_palette.tga", TGA_TRUE_COLOR, 24, 32),
+            ("narrow_palette_rle.tga", TGA_TRUE_COLOR_RLE, 24, 32),
+            ("wide_palette.tga", TGA_TRUE_COLOR, 32, 24),
+        ] {
+            let path = dir.path().join(name);
+            write_true_color_tga_with_palette(&path, image_type, palette_entry_bits, pixel_bits);
+
+            assert!(matches!(
+                get_image_dimensions(&path),
+                Err(AppError::ImageLoadError(..))
+            ));
+            assert!(matches!(
+                load_image(&path),
+                Err(AppError::ImageLoadError(..))
+            ));
+        }
+    }
+
+    #[test]
+    fn true_color_tga_with_a_palette_of_its_own_depth_loads() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("palette.tga");
+        write_true_color_tga_with_palette(&path, TGA_TRUE_COLOR, 24, 24);
+
+        assert_eq!(get_image_dimensions(&path).unwrap(), (4, 4));
+        let loaded = load_image(&path).unwrap().to_rgba8();
+        assert_eq!(loaded.dimensions(), (4, 4));
+        assert_eq!(loaded.get_pixel(3, 3).0, [10, 20, 30, 255]);
+    }
+
+    #[test]
+    fn color_mapped_tga_is_not_taken_for_one_with_an_unused_palette() {
+        // Here the palette is the image, and its entries are rightly wider
+        // than the one-byte indices.
+        let dir = tempfile::TempDir::new().unwrap();
+        // The two indices, plain and as one raw run-length packet.
+        for (name, image_type, indices) in [
+            ("indexed.tga", TGA_COLOR_MAPPED, &[1u8, 0][..]),
+            ("indexed_rle.tga", TGA_COLOR_MAPPED_RLE, &[0x01, 1, 0][..]),
+        ] {
+            let path = dir.path().join(name);
+            let mut bytes = vec![0u8; 18];
+            bytes[1] = 1; // a palette is present
+            bytes[2] = image_type;
+            bytes[5] = 2; // palette length (low byte)
+            bytes[7] = 24; // bits per palette entry
+            bytes[12] = 2; // width
+            bytes[14] = 1; // height
+            bytes[16] = 8; // bits per index
+            bytes[17] = TGA_NO_ALPHA_BITS;
+            bytes.extend_from_slice(&[30, 20, 10, 60, 50, 40]); // two B G R entries
+            bytes.extend_from_slice(indices);
+            std::fs::write(&path, bytes).unwrap();
+
+            assert_eq!(get_image_dimensions(&path).unwrap(), (2, 1));
+            let loaded = load_image(&path).unwrap().to_rgba8();
+            assert_eq!(loaded.get_pixel(0, 0).0, [40, 50, 60, 255]);
+            assert_eq!(loaded.get_pixel(1, 0).0, [10, 20, 30, 255]);
+        }
+    }
+
+    #[test]
+    fn load_image_reads_a_png_named_tga_as_the_png_it_is() {
+        // `get_image_dimensions` accepts such a file from its leading bytes,
+        // so the decode that follows must as well.
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("really_a_png.tga");
+        image::RgbaImage::from_pixel(3, 2, image::Rgba([10, 20, 30, 0]))
+            .save_with_format(&path, image::ImageFormat::Png)
+            .unwrap();
+
+        assert_eq!(get_image_dimensions(&path).unwrap(), (3, 2));
+        let loaded = load_image(&path).unwrap().to_rgba8();
+        assert_eq!(loaded.dimensions(), (3, 2));
+        assert_eq!(loaded.get_pixel(2, 1).0, [10, 20, 30, 0]);
     }
 
     #[test]

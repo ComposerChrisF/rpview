@@ -56,6 +56,7 @@ Root: HKA; Subkey: "Software\Classes\.tif"; ValueType: string; ValueName: ""; Va
 Root: HKA; Subkey: "Software\Classes\.tiff"; ValueType: string; ValueName: ""; ValueData: "RPView.Image"; Flags: uninsdeletevalue; Tasks: fileassoc
 Root: HKA; Subkey: "Software\Classes\.ico"; ValueType: string; ValueName: ""; ValueData: "RPView.Image"; Flags: uninsdeletevalue; Tasks: fileassoc
 Root: HKA; Subkey: "Software\Classes\.webp"; ValueType: string; ValueName: ""; ValueData: "RPView.Image"; Flags: uninsdeletevalue; Tasks: fileassoc
+Root: HKA; Subkey: "Software\Classes\.tga"; ValueType: string; ValueName: ""; ValueData: "RPView.Image"; Flags: uninsdeletevalue; Tasks: fileassoc
 
 Root: HKA; Subkey: "Software\Classes\RPView.Image"; ValueType: string; ValueName: ""; ValueData: "Image File"; Flags: uninsdeletekey; Tasks: fileassoc
 Root: HKA; Subkey: "Software\Classes\RPView.Image\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#MyAppExeName},0"; Tasks: fileassoc

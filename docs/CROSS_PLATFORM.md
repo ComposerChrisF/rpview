@@ -137,7 +137,7 @@ RPView can be set as the default handler for image files:
 
 File associations are configured in `packaging/macos/Info.plist`:
 
-- PNG, JPEG, GIF, BMP, TIFF, ICO, WEBP support
+- PNG, JPEG, GIF, BMP, TIFF, ICO, WEBP, SVG, TGA support
 - “Open With” menu integration
 - Drag & drop files onto app icon in Dock
 
@@ -340,9 +340,9 @@ RPView follows platform conventions by detecting when all windows are closed and
 ### Image Format Support
 
 All platforms support the same image formats:
-- PNG, JPEG, GIF (animated), BMP, TIFF, ICO, WEBP (animated)
+- PNG, JPEG, GIF (animated), BMP, TIFF, ICO, WEBP (animated), SVG, TGA
 
-Format support is provided by the Rust `image` crate, which is platform-independent.
+Format support is provided by the Rust `image` crate, and by `resvg` for SVG; both are platform-independent.
 
 ## Performance Characteristics
 

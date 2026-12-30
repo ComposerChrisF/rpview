@@ -1,6 +1,6 @@
 [package]
 name = "rpview"
-version = "0.30.4"
+version = "0.31.0"
 edition = "2024"
 # Never published: personal tool; tracked bugs//plans/ would otherwise ship in a crate tarball (bug-reports.md rule 3 mirror clause, 2026-08-12).
 publish = false
@@ -15,7 +15,8 @@ categories = ["multimedia::images", "gui"]
 [dependencies]
 gpui = "0.2.2"
 clap = { version = "4.5", features = ["derive"] }
-image = { version = "0.25", features = ["png", "jpeg", "bmp", "gif", "tiff", "ico", "webp"] }
+# Held at exactly 0.25.9: see TODO.md, "Dependencies Held Back", before changing it.
+image = { version = "=0.25.9", features = ["png", "jpeg", "bmp", "gif", "tiff", "ico", "webp", "tga"] }
 ccf-gpui-widgets = { version = "0.1.0", git = "https://github.com/ComposerChrisF/ccf-gpui-widgets", features = ["file-picker"] }
 rfd = "0.15"
 dirs = "5.0"

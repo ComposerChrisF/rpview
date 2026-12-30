@@ -54,6 +54,7 @@ pub enum ImageTypeGroup {
     Jpeg,
     Png,
     Svg,
+    Tga,
     Tiff,
     Webp,
     Other,
@@ -69,6 +70,7 @@ impl ImageTypeGroup {
             ImageTypeGroup::Jpeg => "JPEG",
             ImageTypeGroup::Png => "PNG",
             ImageTypeGroup::Svg => "SVG",
+            ImageTypeGroup::Tga => "TGA",
             ImageTypeGroup::Tiff => "TIFF",
             ImageTypeGroup::Webp => "WEBP",
             ImageTypeGroup::Other => "Other",
@@ -89,6 +91,7 @@ pub fn image_type_group(path: &Path) -> ImageTypeGroup {
         Some("jpg") | Some("jpeg") => ImageTypeGroup::Jpeg,
         Some("png") => ImageTypeGroup::Png,
         Some("svg") => ImageTypeGroup::Svg,
+        Some("tga") => ImageTypeGroup::Tga,
         Some("tif") | Some("tiff") => ImageTypeGroup::Tiff,
         Some("webp") => ImageTypeGroup::Webp,
         _ => ImageTypeGroup::Other,
@@ -435,6 +438,13 @@ mod tests {
     }
 
     #[test]
+    fn test_image_type_group_tga() {
+        assert_eq!(image_type_group(Path::new("a.tga")), ImageTypeGroup::Tga);
+        assert_eq!(image_type_group(Path::new("A.TGA")), ImageTypeGroup::Tga);
+        assert_eq!(ImageTypeGroup::Tga.label(), "TGA");
+    }
+
+    #[test]
     fn test_image_type_group_order() {
         // Alphabetical by extension with JPG/JPEG merged into Jpeg slot
         // and TIF/TIFF merged into Tiff slot.
@@ -443,7 +453,8 @@ mod tests {
         assert!(ImageTypeGroup::Ico < ImageTypeGroup::Jpeg);
         assert!(ImageTypeGroup::Jpeg < ImageTypeGroup::Png);
         assert!(ImageTypeGroup::Png < ImageTypeGroup::Svg);
-        assert!(ImageTypeGroup::Svg < ImageTypeGroup::Tiff);
+        assert!(ImageTypeGroup::Svg < ImageTypeGroup::Tga);
+        assert!(ImageTypeGroup::Tga < ImageTypeGroup::Tiff);
         assert!(ImageTypeGroup::Tiff < ImageTypeGroup::Webp);
     }
 

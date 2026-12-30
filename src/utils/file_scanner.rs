@@ -4,8 +4,15 @@ use std::path::{Path, PathBuf};
 
 /// Supported image extensions
 pub const SUPPORTED_EXTENSIONS: &[&str] = &[
-    "png", "jpg", "jpeg", "bmp", "gif", "tiff", "tif", "ico", "webp", "svg",
+    "png", "jpg", "jpeg", "bmp", "gif", "tiff", "tif", "ico", "webp", "svg", "tga",
 ];
+
+/// Check if a file is a TGA (Truevision Targa)
+pub fn is_tga(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|s| s.eq_ignore_ascii_case("tga"))
+}
 
 /// Check if a file is an SVG
 pub fn is_svg(path: &Path) -> bool {
@@ -170,6 +177,16 @@ mod tests {
         assert!(!is_svg(Path::new("photo.png")));
         assert!(!is_svg(Path::new("photo.jpg")));
         assert!(!is_svg(Path::new("noext")));
+    }
+
+    // -- is_tga ---------------------------------------------------------------
+
+    #[test]
+    fn is_tga_matches_the_extension_case_insensitively() {
+        assert!(is_tga(Path::new("shot.tga")));
+        assert!(is_tga(Path::new("SHOT.TGA")));
+        assert!(!is_tga(Path::new("shot.png")));
+        assert!(!is_tga(Path::new("tga")));
     }
 
     // -- scan_directory -------------------------------------------------------

@@ -38,6 +38,10 @@ fn test_is_supported_image_all_formats() {
     // WEBP
     assert!(is_supported_image(Path::new("test.webp")));
     assert!(is_supported_image(Path::new("test.WEBP")));
+
+    // TGA
+    assert!(is_supported_image(Path::new("test.tga")));
+    assert!(is_supported_image(Path::new("test.TGA")));
 }
 
 #[test]

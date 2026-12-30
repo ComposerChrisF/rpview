@@ -739,6 +739,7 @@ impl App {
                 .add_filter("BMP", &["bmp"])
                 .add_filter("TIFF", &["tiff", "tif"])
                 .add_filter("WEBP", &["webp"])
+                .add_filter("TGA", &["tga"])
                 .set_file_name(&suggested_name)
                 .set_title("Save Image");
             if let Some(dir) = directory {
@@ -815,6 +816,7 @@ fn save_dynamic_image_to_path(
         "bmp" => image_data.save_with_format(&temp_path, image::ImageFormat::Bmp),
         "tiff" | "tif" => image_data.save_with_format(&temp_path, image::ImageFormat::Tiff),
         "webp" => image_data.save_with_format(&temp_path, image::ImageFormat::WebP),
+        "tga" => image_data.save_with_format(&temp_path, image::ImageFormat::Tga),
         // Default to PNG for unknown extensions.
         _ => image_data.save_with_format(&temp_path, image::ImageFormat::Png),
     };
@@ -1561,5 +1563,27 @@ impl App {
             &self.settings,
         );
         window.set_window_title(&title);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Not `use super::*`: that would bring in `gpui::test`, which shadows `#[test]`.
+    use super::save_dynamic_image_to_path;
+
+    #[test]
+    fn save_to_a_tga_name_writes_a_tga() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("shot_filtered.tga");
+        let mut rgba = image::RgbaImage::new(2, 1);
+        rgba.put_pixel(0, 0, image::Rgba([10, 20, 30, 255]));
+        rgba.put_pixel(1, 0, image::Rgba([40, 50, 60, 128]));
+
+        save_dynamic_image_to_path(&image::DynamicImage::ImageRgba8(rgba.clone()), &path).unwrap();
+
+        // Decoded strictly as TGA: PNG bytes under the `.tga` name would fail.
+        let reader = std::io::BufReader::new(std::fs::File::open(&path).unwrap());
+        let saved = image::load(reader, image::ImageFormat::Tga).unwrap();
+        assert_eq!(saved.to_rgba8(), rgba);
     }
 }

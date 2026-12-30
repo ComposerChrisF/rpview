@@ -16,7 +16,7 @@ use crate::utils::style::{Colors, Spacing, TextSize};
 use crate::utils::svg::SvgRerasterRegion;
 use crate::utils::zoom;
 use gpui::*;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Instant;
 
@@ -51,6 +51,58 @@ fn rgba_to_bgra_render_image(rgba: &image::RgbaImage) -> Arc<gpui::RenderImage> 
     Arc::new(gpui::RenderImage::new(smallvec::SmallVec::from_elem(
         frame, 1,
     )))
+}
+
+/// GPUI asset that decodes a file with rpview's own decoder, cached by path
+/// like GPUI's own path loader.  It stands in for that loader on formats it
+/// cannot identify: GPUI picks the decoder from the file's leading bytes,
+/// and a TGA has no signature.
+enum DecodedImageAsset {}
+
+impl Asset for DecodedImageAsset {
+    type Source = PathBuf;
+    type Output = Result<Arc<RenderImage>, ImageCacheError>;
+
+    // An `async fn` would borrow `_cx`, and the trait wants a `'static` future.
+    #[allow(clippy::manual_async_fn)]
+    fn load(
+        source: Self::Source,
+        _cx: &mut App,
+    ) -> impl Future<Output = Self::Output> + Send + 'static {
+        async move { decode_to_render_image(&source) }
+    }
+}
+
+/// Decode the file at `path` into a BGRA `RenderImage` for GPUI.
+fn decode_to_render_image(path: &Path) -> Result<Arc<RenderImage>, ImageCacheError> {
+    let mut bgra = image_loader::load_image(path)
+        .map_err(|e| ImageCacheError::Asset(e.to_string().into()))?
+        .into_rgba8();
+    for px in bgra.as_chunks_mut::<4>().0 {
+        px.swap(0, 2);
+    }
+    debug_eprintln!(
+        "[DECODE] {} decoded for display: {}x{}",
+        path.display(),
+        bgra.width(),
+        bgra.height()
+    );
+    Ok(Arc::new(RenderImage::new(smallvec::SmallVec::from_elem(
+        image::Frame::new(bgra),
+        1,
+    ))))
+}
+
+/// The GPUI image source that displays the file at `path`.
+fn file_image_source(path: &Path) -> ImageSource {
+    if crate::utils::file_scanner::is_tga(path) {
+        let path = path.to_path_buf();
+        ImageSource::Custom(Arc::new(move |window, cx| {
+            window.use_asset::<AssetLogger<DecodedImageAsset>>(&path, cx)
+        }))
+    } else {
+        ImageSource::from(path.to_path_buf())
+    }
 }
 
 /// Effective display dimensions for `loaded` at `frame_idx` (when animated).
@@ -1113,7 +1165,7 @@ impl ImageViewer {
     pub fn update_filtered_cache(&mut self) {
         debug_eprintln!("[ImageViewer::update_filtered_cache] Called");
 
-        // Filters not supported for SVG files (image::open can't read SVGs)
+        // Filters not supported for SVG files (the image crate can't read SVGs)
         if let Some(ref loaded) = self.current_image {
             if crate::utils::file_scanner::is_svg(&loaded.path) {
                 return;
@@ -2373,7 +2425,7 @@ impl ImageViewer {
                 (gpui::ImageSource::Render(render_image.clone()), id)
             } else {
                 let id = ElementId::Name(format!("image-{}", path.display()).into());
-                (gpui::ImageSource::from(path.clone()), id)
+                (file_image_source(&path), id)
             };
 
         let mut container = div()
@@ -2480,7 +2532,7 @@ impl ImageViewer {
                 let preload_id =
                     ElementId::Name(format!("preload-{}", preload_path.display()).into());
                 container = container.child(
-                    img(preload_path.clone())
+                    img(file_image_source(preload_path))
                         .id(preload_id)
                         .w(px(zoomed_width as f32))
                         .h(px(zoomed_height as f32))
@@ -2541,5 +2593,54 @@ impl Render for ImageViewer {
             .bg(Colors::background())
             .child(self.render_view([0x1e, 0x1e, 0x1e], 204, 1.0, true, cx))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Not `use super::*`: that would bring in `gpui::test`, which shadows `#[test]`.
+    use super::{decode_to_render_image, file_image_source};
+    use gpui::ImageSource;
+    use std::path::Path;
+
+    #[test]
+    fn decode_to_render_image_gives_tga_pixels_in_bgra_order() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("shot.tga");
+        let mut rgb = image::RgbImage::new(2, 1);
+        rgb.put_pixel(0, 0, image::Rgb([10, 20, 30]));
+        rgb.put_pixel(1, 0, image::Rgb([40, 50, 60]));
+        rgb.save_with_format(&path, image::ImageFormat::Tga)
+            .unwrap();
+
+        let render = decode_to_render_image(&path).unwrap();
+
+        let size = render.size(0);
+        assert_eq!((size.width.0, size.height.0), (2, 1));
+        assert_eq!(
+            render.as_bytes(0).unwrap(),
+            &[30, 20, 10, 255, 60, 50, 40, 255]
+        );
+    }
+
+    #[test]
+    fn decode_to_render_image_reports_an_undecodable_file() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("broken.tga");
+        std::fs::write(&path, b"not a tga").unwrap();
+
+        assert!(decode_to_render_image(&path).is_err());
+    }
+
+    #[test]
+    fn file_image_source_decodes_tga_itself_and_leaves_the_rest_to_gpui() {
+        assert!(matches!(
+            file_image_source(Path::new("shot.TGA")),
+            ImageSource::Custom(_)
+        ));
+        assert!(matches!(
+            file_image_source(Path::new("photo.png")),
+            ImageSource::Resource(_)
+        ));
     }
 }

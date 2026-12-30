@@ -8,7 +8,7 @@ Icon=rpview
 Exec=rpview %F
 Terminal=false
 Categories=Graphics;Viewer;
-MimeType=image/png;image/jpeg;image/gif;image/bmp;image/tiff;image/x-icon;image/webp;
+MimeType=image/png;image/jpeg;image/gif;image/bmp;image/tiff;image/x-icon;image/webp;image/x-tga;
 Keywords=image;viewer;photo;picture;
 
 [Desktop Action Open]

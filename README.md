@@ -26,7 +26,7 @@ fast.  RPView fills the gap:
 
 ## Supported Formats
 
-PNG, JPEG, BMP, GIF (animated), TIFF, ICO, WebP (animated), SVG
+PNG, JPEG, BMP, GIF (animated), TIFF, ICO, WebP (animated), SVG, TGA
 
 ## Installation
 
