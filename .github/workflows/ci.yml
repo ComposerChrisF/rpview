@@ -80,3 +80,7 @@ jobs:
             --ignore RUSTSEC-2025-0052 \
             --ignore RUSTSEC-2025-0134 \
             --ignore RUSTSEC-2026-0105
+
+      # The icon generator is a developer tool with a lockfile of its own.
+      - name: Security audit (tools/create-ico)
+        run: cargo audit --file tools/create-ico/Cargo.lock
