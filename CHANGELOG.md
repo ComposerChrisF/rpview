@@ -5,6 +5,11 @@ All notable changes to RPView will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.31.1] - 2026-12-29
+
+### Fixed
+- **Security dependency update.**  A targeted `cargo update` clears the seven advisories that failed the Security Audit CI job: `serde_json` 1.0.148 to 1.0.157 (RUSTSEC-2026-0649, -0650, -0659), `url` 2.5.7 to 2.5.9 (RUSTSEC-2026-0592), `zbus` 5.12.0 to 5.19.2 (RUSTSEC-2026-0724, -0740), and `zvariant` 5.8.0 to 5.15.2 (RUSTSEC-2026-0741).  `serde_json` and `url` are compiled into every build; `zbus` and `zvariant` only into the Linux one.
+
 ## [0.31.0] - 2026-12-29
 
 ### Added
