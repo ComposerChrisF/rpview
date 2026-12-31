@@ -14,8 +14,8 @@
 
 use crate::gpu::resize::output_dimensions;
 use crate::gpu::{
-    BcParams, EqualizeParams, HueParams, LcParams, ResizeMode, ResizeTarget, UnifiedParams,
-    VibranceParams,
+    BcParams, EqualizeParams, HueParams, LcParams, ResizeBound, ResizeMode, ResizeTarget,
+    UnifiedParams, VibranceParams,
 };
 use crate::utils::gpu_presets::{self, GpuPreset};
 use crate::utils::style::{Colors, Spacing, scaled_text_size};
@@ -71,6 +71,8 @@ pub struct GpuPipelineControls {
     /// Whether the effective factor is `resize_factor` or is computed from
     /// `image_dimensions`.
     pub resize_mode: ResizeMode,
+    /// Which images a target size changes (used in `ResizeMode::Target`).
+    pub resize_bound: ResizeBound,
     /// Dimensions of the image the pipeline applies to, set by the app when an
     /// image loads.
     pub image_dimensions: Option<(u32, u32)>,
@@ -217,6 +219,7 @@ impl GpuPipelineControls {
             scroll_handle: ScrollHandle::new(),
             resize_factor: 1.0,
             resize_mode: ResizeMode::Factor,
+            resize_bound: ResizeBound::default(),
             image_dimensions: None,
             lc_enabled: false,
             lc_expanded: true,
@@ -267,7 +270,7 @@ impl GpuPipelineControls {
     }
 
     /// Effective resize factor: `self.resize_factor` in factor mode, or the
-    /// factor that brings the current image to the target size.  In target
+    /// factor `resize_bound` allows toward the target size.  In target
     /// mode with unknown image dimensions, falls back to 1.0.
     pub fn effective_resize_factor(&self) -> f32 {
         let target = match self.resize_mode {
@@ -279,7 +282,7 @@ impl GpuPipelineControls {
         };
         let max_dim = crate::gpu::device::get_context()
             .map(|ctx| ctx.device.limits().max_texture_dimension_2d);
-        target.factor_for(w, h, max_dim)
+        target.factor_for(self.resize_bound, w, h, max_dim)
     }
 
     /// `true` when picking `factor` for the current image would produce
@@ -342,6 +345,7 @@ impl GpuPipelineControls {
         GpuPreset {
             resize_factor: self.resize_factor,
             resize_mode: self.resize_mode,
+            resize_bound: Some(self.resize_bound),
             lc_enabled: self.lc_enabled,
             lc_radius_t: self.lc_radius.read(cx).value() as f32,
             lc_strength: self.lc_strength.read(cx).value() as f32,
@@ -377,6 +381,12 @@ impl GpuPipelineControls {
     fn apply_preset(&mut self, p: &GpuPreset, cx: &mut Context<Self>) {
         self.resize_factor = p.resize_factor;
         self.resize_mode = p.resize_mode;
+        match (p.resize_bound, p.resize_mode) {
+            (Some(bound), _) => self.resize_bound = bound,
+            // Saved when a target always resized every image.
+            (None, ResizeMode::Target(_)) => self.resize_bound = ResizeBound::Exactly,
+            (None, ResizeMode::Factor) => {}
+        }
         self.lc_enabled = p.lc_enabled;
         self.lc_radius
             .update(cx, |s, cx| s.set_value(p.lc_radius_t as f64, cx));
@@ -531,6 +541,7 @@ impl GpuPipelineControls {
     pub fn reset_all(&mut self, cx: &mut Context<Self>) {
         self.resize_factor = 1.0;
         self.resize_mode = ResizeMode::Factor;
+        self.resize_bound = ResizeBound::default();
         self.lc_enabled = false;
         self.bc_enabled = false;
         self.vibrance_enabled = false;
@@ -742,12 +753,15 @@ fn resize_button(
     button
 }
 
-/// A row of resize buttons, starting with its label.
-fn resize_row(label: &'static str, font_size_scale: f32) -> Div {
+/// A row of resize buttons, starting with its label.  The label column has a
+/// fixed width, wide enough for every `ResizeBound` label, so the buttons line
+/// up and do not move when the bound changes.
+fn resize_row(label: impl IntoElement, font_size_scale: f32) -> Div {
     div().flex().flex_wrap().items_center().gap(px(4.0)).child(
         div()
-            .w(px(42.0 * font_size_scale))
+            .w(px(46.0 * font_size_scale + 8.0))
             .flex_shrink_0()
+            .whitespace_nowrap()
             .text_size(scaled_text_size(11.0, font_size_scale))
             .text_color(Colors::text())
             .child(label),
@@ -794,7 +808,7 @@ impl Render for GpuPipelineControls {
             f if (f - 4.0).abs() < 0.001 => "4×",
             _ => "?",
         };
-        let mut button_row = resize_row("Scale", fs);
+        let mut button_row = resize_row(div().child("Scale"), fs);
         for &f in RESIZE_CHOICES.iter() {
             let active = resize_mode == ResizeMode::Factor && (selected_factor - f).abs() < 0.001;
             let disabled = self.factor_exceeds_gpu_limits(f);
@@ -811,7 +825,33 @@ impl Render for GpuPipelineControls {
                 }),
             ));
         }
-        let mut target_row = resize_row("Target", fs);
+        // Doubles as the row's label, so that the row reads "At least 4K".
+        // Dimmed when no target is selected, because it then does nothing.
+        let bound_color = if resize_mode == ResizeMode::Factor {
+            rgb(0x888888).into()
+        } else {
+            Colors::text()
+        };
+        let bound_toggle = div()
+            .id("gpu-rs-bound")
+            .flex()
+            .justify_center()
+            .py(px(3.0))
+            .border_1()
+            .border_color(rgb(0x666666))
+            .rounded(px(3.0))
+            .cursor_pointer()
+            .text_color(bound_color)
+            .child(self.resize_bound.label())
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _evt: &MouseDownEvent, _window, cx| {
+                    this.resize_bound = this.resize_bound.next();
+                    cx.emit(GpuPipelineControlsEvent::ParametersChanged);
+                    cx.notify();
+                }),
+            );
+        let mut target_row = resize_row(bound_toggle, fs);
         // A target's factor already respects the GPU limit, so a target is out of
         // reach only when the source image itself is too large.
         let source_too_large = self.factor_exceeds_gpu_limits(1.0);

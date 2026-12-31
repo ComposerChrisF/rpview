@@ -2702,7 +2702,7 @@ floating GPU Pipeline window (Shift+Cmd+G).
 - [x] Brightness/Contrast (OKLab math, Midpoint-pivoted)
 - [x] Vibrance with merged Saturation
 - [x] Hue Rotation (OKLCh)
-- [x] Per-pipeline `resize_factor` with explicit ¼×/½×/1×/2×/4× buttons, and 1K/2K/4K/8K target-size buttons
+- [x] Per-pipeline `resize_factor` with explicit ¼×/½×/1×/2×/4× buttons, and 1K/2K/4K/8K target-size buttons with an At least / Exactly / At most toggle
 - [x] Logarithmic Radius slider (4–1000 px), resize-aware
 - [x] Hue centered on 0.5 = 0° with ±180° travel
 - [x] Shared Midpoint pivot between LC and Global Contrast

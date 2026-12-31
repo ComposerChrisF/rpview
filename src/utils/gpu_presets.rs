@@ -6,7 +6,7 @@
 //! restores the user's exact UI configuration — including slider values
 //! for stages that happen to be disabled at save time.
 
-use crate::gpu::ResizeMode;
+use crate::gpu::{ResizeBound, ResizeMode};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -26,6 +26,9 @@ pub struct GpuPreset {
     /// existed always load as a fixed factor.
     #[serde(default)]
     pub resize_mode: ResizeMode,
+    /// Which images a target size changes.  `None` in presets saved before this
+    /// field existed; a target always resized every image then.
+    pub resize_bound: Option<ResizeBound>,
 
     pub lc_enabled: bool,
     pub lc_radius_t: f32,
@@ -204,6 +207,7 @@ mod tests {
         GpuPreset {
             resize_factor: 0.5,
             resize_mode: ResizeMode::Target(ResizeTarget::K4),
+            resize_bound: Some(ResizeBound::AtMost),
             lc_enabled: true,
             lc_radius_t: 0.42,
             lc_strength: 0.7,
@@ -341,6 +345,7 @@ mod tests {
         let parsed: GpuPreset =
             serde_json::from_str(legacy_json).expect("legacy preset must parse");
         assert_eq!(parsed.resize_mode, ResizeMode::Factor);
+        assert_eq!(parsed.resize_bound, None);
         assert!(!parsed.equalize_enabled);
         assert!((parsed.equalize_amount - 0.5).abs() < f32::EPSILON);
         // The tonally-weighted equalize fields are absent from legacy JSON and

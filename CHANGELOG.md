@@ -5,6 +5,15 @@ All notable changes to RPView will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.33.0] - 2026-12-30
+
+### Added
+- **The GPU Pipeline’s Target row starts with a toggle, in place of the “Target” label.**  It cycles At least → Exactly → At most.  “At least” enlarges smaller images and leaves larger ones alone; “Exactly” does both, as in 0.32.0; “At most” shrinks larger images and leaves smaller ones alone.  An image left alone stays at 1x, with no resampling.  The toggle is dimmed while a Scale factor is selected.
+
+### Changed
+- **The default is “At least”, so picking a target no longer shrinks larger images unless asked.**  Reset all returns to it.
+- **Presets save the choice (`resize_bound`).**  A preset saved by 0.32.0 with a target loads as “Exactly”, as it behaved then; an older fixed-factor preset leaves the toggle as it is.
+
 ## [0.32.0] - 2026-12-30
 
 ### Added

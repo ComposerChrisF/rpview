@@ -8,8 +8,40 @@ pub enum ResizeMode {
     /// The same fixed factor for every image.
     #[default]
     Factor,
-    /// Whatever factor brings each image to the target size.
+    /// Whatever factor brings each image to the target size, as far as the
+    /// [`ResizeBound`] allows.
     Target(ResizeTarget),
+}
+
+/// Which images a target size changes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ResizeBound {
+    /// Enlarge smaller images; leave larger ones alone.
+    #[default]
+    AtLeast,
+    /// Enlarge smaller images and shrink larger ones.
+    Exactly,
+    /// Shrink larger images; leave smaller ones alone.
+    AtMost,
+}
+
+impl ResizeBound {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::AtLeast => "At least",
+            Self::Exactly => "Exactly",
+            Self::AtMost => "At most",
+        }
+    }
+
+    /// The bound that follows this one when the toggle is clicked.
+    pub fn next(self) -> Self {
+        match self {
+            Self::AtLeast => Self::Exactly,
+            Self::Exactly => Self::AtMost,
+            Self::AtMost => Self::AtLeast,
+        }
+    }
 }
 
 /// A target output size, by pixel count: "4K" is as many pixels as a
@@ -50,13 +82,24 @@ impl ResizeTarget {
         }
     }
 
-    /// Factor that brings a `width × height` image to this target, up or
-    /// down.  When `max_dim` (the GPU's texture limit) is given, the factor is
+    /// Factor that brings a `width × height` image to this target, or 1.0 when
+    /// `bound` leaves an image of that size alone.  When `max_dim` (the GPU's texture limit) is given, the factor is
     /// held back so the longer side stays within it: a long panorama then
     /// lands under the target instead of failing.
-    pub fn factor_for(self, width: u32, height: u32, max_dim: Option<u32>) -> f32 {
+    pub fn factor_for(
+        self,
+        bound: ResizeBound,
+        width: u32,
+        height: u32,
+        max_dim: Option<u32>,
+    ) -> f32 {
         let (w, h) = (f64::from(width.max(1)), f64::from(height.max(1)));
-        let factor = self.side() / (w * h).sqrt();
+        let exact = self.side() / (w * h).sqrt();
+        let factor = match bound {
+            ResizeBound::AtLeast => exact.max(1.0),
+            ResizeBound::Exactly => exact,
+            ResizeBound::AtMost => exact.min(1.0),
+        };
         let limit = max_dim.map_or(f64::INFINITY, |max| f64::from(max) / w.max(h));
         factor.min(limit) as f32
     }
@@ -83,7 +126,44 @@ mod tests {
     const MAX_DIM: u32 = 16384;
 
     fn output(target: ResizeTarget, w: u32, h: u32) -> (u32, u32) {
-        output_dimensions(w, h, target.factor_for(w, h, Some(MAX_DIM)))
+        output_bounded(target, ResizeBound::Exactly, w, h)
+    }
+
+    fn output_bounded(target: ResizeTarget, bound: ResizeBound, w: u32, h: u32) -> (u32, u32) {
+        output_dimensions(w, h, target.factor_for(bound, w, h, Some(MAX_DIM)))
+    }
+
+    #[test]
+    fn at_least_only_enlarges() {
+        let output = |w, h| output_bounded(ResizeTarget::K4, ResizeBound::AtLeast, w, h);
+        assert_eq!(output(1024, 1024), (4096, 4096));
+        assert_eq!(output(4096, 4096), (4096, 4096));
+        assert_eq!(output(8192, 5464), (8192, 5464));
+    }
+
+    #[test]
+    fn at_most_only_shrinks() {
+        let output = |w, h| output_bounded(ResizeTarget::K4, ResizeBound::AtMost, w, h);
+        assert_eq!(output(1920, 1080), (1920, 1080));
+        assert_eq!(output(4096, 4096), (4096, 4096));
+        assert_eq!(output(8192, 8192), (4096, 4096));
+    }
+
+    #[test]
+    fn at_least_stops_at_the_gpu_limit() {
+        assert_eq!(
+            output_bounded(ResizeTarget::K8, ResizeBound::AtLeast, 10_000, 500),
+            (MAX_DIM, 819)
+        );
+    }
+
+    #[test]
+    fn toggle_starts_at_least_and_visits_every_bound() {
+        let first = ResizeBound::default();
+        assert_eq!(first, ResizeBound::AtLeast);
+        assert_eq!(first.next(), ResizeBound::Exactly);
+        assert_eq!(first.next().next(), ResizeBound::AtMost);
+        assert_eq!(first.next().next().next(), first);
     }
 
     #[test]
