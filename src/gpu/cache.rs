@@ -23,6 +23,10 @@
 //! resize factor (1 of each), or resize-factor scrubbing across 1×/½×/¼×
 //! on one image (1 source, 3 intermediates, 3 outputs).
 //!
+//! Each LRU is also held to `CACHE_MAX_PIXELS`.  With a target output size,
+//! every aspect ratio makes a new output set, and an 8K set is about 1.6 GB
+//! (24 bytes per pixel), so four of them would hold over 6 GB.
+//!
 //! Concurrency: the v0.22.3 GPU worker pattern guarantees at most one
 //! `process_pipeline` call in flight, so the `Mutex` is never contended in
 //! practice.  Single lock, three disjoint field borrows inside.  Held for
@@ -42,6 +46,14 @@ use crate::gpu::pipeline;
 use crate::gpu::readback;
 
 const CACHE_CAPACITY: usize = 4;
+
+/// Total pixels one LRU may hold, unless a single entry is larger than that.
+/// Room for four 4K entries, or one 8K entry.
+const CACHE_MAX_PIXELS: u64 = 100_000_000;
+
+fn pixels((width, height): (u32, u32)) -> u64 {
+    u64::from(width) * u64::from(height)
+}
 
 pub struct OutputSet {
     pub buf_a: wgpu::Texture,
@@ -79,8 +91,9 @@ impl TextureCache {
 
 /// Generic LRU touch-or-insert.  Same shape as the previous
 /// `get_or_make` — entries Vec ordered LRU-first → MRU-last; on hit move
-/// the entry to the MRU end, on miss evict the LRU front when full and
-/// push new.  Returns `&V` borrowed from the just-touched/inserted entry.
+/// the entry to the MRU end, on miss evict from the LRU front until the new
+/// entry fits (by count and by pixels) and push new.  Returns `&V` borrowed
+/// from the just-touched/inserted entry.
 fn touch_or_insert<V>(
     entries: &mut Vec<((u32, u32), V)>,
     key: (u32, u32),
@@ -92,7 +105,11 @@ fn touch_or_insert<V>(
             entries.push(entry);
         }
     } else {
-        if entries.len() >= CACHE_CAPACITY {
+        while !entries.is_empty()
+            && (entries.len() >= CACHE_CAPACITY
+                || entries.iter().map(|(k, _)| pixels(*k)).sum::<u64>() + pixels(key)
+                    > CACHE_MAX_PIXELS)
+        {
             entries.remove(0);
         }
         entries.push((key, make()));
@@ -145,4 +162,35 @@ pub fn with_textures<R>(
     });
 
     f(source, intermediate, output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn keys_after(inserts: &[(u32, u32)]) -> Vec<(u32, u32)> {
+        let mut entries = Vec::new();
+        for &key in inserts {
+            touch_or_insert(&mut entries, key, || ());
+        }
+        entries.into_iter().map(|(k, ())| k).collect()
+    }
+
+    #[test]
+    fn holds_four_4k_entries_and_evicts_the_oldest() {
+        let keys = [(4096, 4096), (4096, 4095), (4096, 4094), (4096, 4093)];
+        assert_eq!(keys_after(&keys), keys);
+        let five = [&keys[..], &[(10, 10)]].concat();
+        assert_eq!(keys_after(&five), five[1..]);
+    }
+
+    #[test]
+    fn holds_only_one_8k_entry() {
+        assert_eq!(keys_after(&[(8192, 8192), (8192, 8191)]), [(8192, 8191)]);
+    }
+
+    #[test]
+    fn keeps_an_entry_larger_than_the_budget() {
+        assert_eq!(keys_after(&[(10, 10), (16384, 16384)]), [(16384, 16384)]);
+    }
 }

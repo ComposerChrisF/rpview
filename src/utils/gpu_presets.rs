@@ -2,10 +2,11 @@
 //!
 //! Presets are individual JSON files in `{settings_dir}/gpu-presets/`.  The
 //! serialised payload is a `GpuPreset` capturing the full panel state
-//! (per-stage enable flags + every slider value + resize factor) so a load
+//! (per-stage enable flags + every slider value + resize settings) so a load
 //! restores the user's exact UI configuration — including slider values
 //! for stages that happen to be disabled at save time.
 
+use crate::gpu::ResizeMode;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -21,6 +22,10 @@ pub const CUSTOM_PRESET_LABEL: &str = "(Custom)";
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GpuPreset {
     pub resize_factor: f32,
+    /// Fixed factor or a target size.  Presets saved before this field
+    /// existed always load as a fixed factor.
+    #[serde(default)]
+    pub resize_mode: ResizeMode,
 
     pub lc_enabled: bool,
     pub lc_radius_t: f32,
@@ -182,6 +187,7 @@ pub fn delete_preset(name: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gpu::ResizeTarget;
 
     /// Unique test preset prefix to avoid collisions with user data.
     const TEST_PREFIX: &str = "__rpview_test_gpu_preset_";
@@ -197,6 +203,7 @@ mod tests {
     fn sample_preset() -> GpuPreset {
         GpuPreset {
             resize_factor: 0.5,
+            resize_mode: ResizeMode::Target(ResizeTarget::K4),
             lc_enabled: true,
             lc_radius_t: 0.42,
             lc_strength: 0.7,
@@ -333,6 +340,7 @@ mod tests {
         }"#;
         let parsed: GpuPreset =
             serde_json::from_str(legacy_json).expect("legacy preset must parse");
+        assert_eq!(parsed.resize_mode, ResizeMode::Factor);
         assert!(!parsed.equalize_enabled);
         assert!((parsed.equalize_amount - 0.5).abs() < f32::EPSILON);
         // The tonally-weighted equalize fields are absent from legacy JSON and

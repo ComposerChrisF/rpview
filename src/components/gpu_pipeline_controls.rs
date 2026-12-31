@@ -7,12 +7,16 @@
 //!
 //! Events:
 //!   * `ParametersChanged` fires on every slider tick, on enable/collapse
-//!     toggle, and on resize-button click.  The parent app rebuilds
+//!     toggle, and on resize-button click (a fixed factor or a target size).  The parent app rebuilds
 //!     [`crate::gpu::UnifiedParams`] via [`GpuPipelineControls::get_params`]
 //!     and feeds the viewer.
 //!   * `ResetRequested` clears every stage to its default and disables it.
 
-use crate::gpu::{BcParams, EqualizeParams, HueParams, LcParams, UnifiedParams, VibranceParams};
+use crate::gpu::resize::output_dimensions;
+use crate::gpu::{
+    BcParams, EqualizeParams, HueParams, LcParams, ResizeMode, ResizeTarget, UnifiedParams,
+    VibranceParams,
+};
 use crate::utils::gpu_presets::{self, GpuPreset};
 use crate::utils::style::{Colors, Spacing, scaled_text_size};
 use ccf_gpui_widgets::prelude::{
@@ -29,12 +33,6 @@ pub enum GpuPipelineControlsEvent {
 
 /// Discrete resize choices the user can pick from explicit buttons.
 pub const RESIZE_CHOICES: [f32; 5] = [0.25, 0.5, 1.0, 2.0, 4.0];
-
-/// When `resize_auto` is on, the effective factor is computed so the longer
-/// image dimension lands as close as possible to this target without
-/// exceeding it.  4096 ≈ "4K-ish" — comfortably within GPU memory budgets
-/// while still preserving real detail.
-const AUTO_TARGET_PX: u32 = 4096;
 
 /// LC Radius slider bounds — _in source-image pixels_, before the
 /// resize-factor multiplier is applied.  The slider position itself is
@@ -68,12 +66,13 @@ pub struct GpuPipelineControls {
     /// scroll position survives slider changes (which trigger re-renders).
     pub scroll_handle: ScrollHandle,
 
-    /// Currently-selected discrete factor (ignored when `resize_auto` is on).
+    /// Currently-selected discrete factor (used in `ResizeMode::Factor`).
     pub resize_factor: f32,
-    /// When true, the effective factor is computed from `image_dimensions`.
-    pub resize_auto: bool,
-    /// Current image dimensions, set by the app when an image loads.  Only
-    /// consulted in auto mode.
+    /// Whether the effective factor is `resize_factor` or is computed from
+    /// `image_dimensions`.
+    pub resize_mode: ResizeMode,
+    /// Dimensions of the image the pipeline applies to, set by the app when an
+    /// image loads.
     pub image_dimensions: Option<(u32, u32)>,
 
     pub lc_enabled: bool,
@@ -217,7 +216,7 @@ impl GpuPipelineControls {
             font_size_scale,
             scroll_handle: ScrollHandle::new(),
             resize_factor: 1.0,
-            resize_auto: false,
+            resize_mode: ResizeMode::Factor,
             image_dimensions: None,
             lc_enabled: false,
             lc_expanded: true,
@@ -258,35 +257,29 @@ impl GpuPipelineControls {
         }
     }
 
-    /// Update the cached image dimensions (used by Auto resize).  The app
-    /// pushes this whenever the current image changes; we just store it.
-    pub fn set_image_dimensions(&mut self, dims: Option<(u32, u32)>) {
+    /// Update the cached image dimensions, which the target mode and
+    /// the output-size line depend on.
+    pub fn set_image_dimensions(&mut self, dims: Option<(u32, u32)>, cx: &mut Context<Self>) {
         if self.image_dimensions != dims {
             self.image_dimensions = dims;
+            cx.notify();
         }
     }
 
-    /// Effective resize factor: in auto mode, the largest discrete choice
-    /// from `RESIZE_CHOICES` that doesn't exceed `AUTO_TARGET_PX` on the
-    /// longer dimension; otherwise `self.resize_factor` directly.  When auto
-    /// mode is on but image dimensions are unknown, falls back to 1.0.
+    /// Effective resize factor: `self.resize_factor` in factor mode, or the
+    /// factor that brings the current image to the target size.  In target
+    /// mode with unknown image dimensions, falls back to 1.0.
     pub fn effective_resize_factor(&self) -> f32 {
-        if !self.resize_auto {
-            return self.resize_factor;
-        }
+        let target = match self.resize_mode {
+            ResizeMode::Factor => return self.resize_factor,
+            ResizeMode::Target(target) => target,
+        };
         let Some((w, h)) = self.image_dimensions else {
             return 1.0;
         };
-        let longer = w.max(h) as f32;
-        let target = AUTO_TARGET_PX as f32;
-        // Walk choices descending; pick the largest that keeps longer*factor ≤ target.
-        let mut best = 0.25_f32;
-        for &f in RESIZE_CHOICES.iter() {
-            if longer * f <= target {
-                best = best.max(f);
-            }
-        }
-        best
+        let max_dim = crate::gpu::device::get_context()
+            .map(|ctx| ctx.device.limits().max_texture_dimension_2d);
+        target.factor_for(w, h, max_dim)
     }
 
     /// `true` when picking `factor` for the current image would produce
@@ -305,8 +298,7 @@ impl GpuPipelineControls {
             return false;
         };
         let max_dim = ctx.device.limits().max_texture_dimension_2d;
-        let out_w = ((w as f32) * factor).round().max(1.0) as u32;
-        let out_h = ((h as f32) * factor).round().max(1.0) as u32;
+        let (out_w, out_h) = output_dimensions(w, h, factor);
         out_w > max_dim || out_h > max_dim || w > max_dim || h > max_dim
     }
 
@@ -349,6 +341,7 @@ impl GpuPipelineControls {
     fn to_preset(&self, cx: &App) -> GpuPreset {
         GpuPreset {
             resize_factor: self.resize_factor,
+            resize_mode: self.resize_mode,
             lc_enabled: self.lc_enabled,
             lc_radius_t: self.lc_radius.read(cx).value() as f32,
             lc_strength: self.lc_strength.read(cx).value() as f32,
@@ -380,11 +373,10 @@ impl GpuPipelineControls {
     }
 
     /// Restore the panel to a saved `GpuPreset`.  Pushes every value back
-    /// onto its slider entity and resets `resize_auto` so the explicit
-    /// factor takes precedence.
+    /// onto its slider entity.
     fn apply_preset(&mut self, p: &GpuPreset, cx: &mut Context<Self>) {
         self.resize_factor = p.resize_factor;
-        self.resize_auto = false;
+        self.resize_mode = p.resize_mode;
         self.lc_enabled = p.lc_enabled;
         self.lc_radius
             .update(cx, |s, cx| s.set_value(p.lc_radius_t as f64, cx));
@@ -538,7 +530,7 @@ impl GpuPipelineControls {
     /// Reset every slider to its default and disable every stage.
     pub fn reset_all(&mut self, cx: &mut Context<Self>) {
         self.resize_factor = 1.0;
-        self.resize_auto = false;
+        self.resize_mode = ResizeMode::Factor;
         self.lc_enabled = false;
         self.bc_enabled = false;
         self.vibrance_enabled = false;
@@ -750,14 +742,49 @@ fn resize_button(
     button
 }
 
+/// A row of resize buttons, starting with its label.
+fn resize_row(label: &'static str, font_size_scale: f32) -> Div {
+    div().flex().flex_wrap().items_center().gap(px(4.0)).child(
+        div()
+            .w(px(42.0 * font_size_scale))
+            .flex_shrink_0()
+            .text_size(scaled_text_size(11.0, font_size_scale))
+            .text_color(Colors::text())
+            .child(label),
+    )
+}
+
+/// The size the current resize setting gives this image, for example
+/// "→ 5461 × 3072 px (16.8 MP, 2.84×)".
+fn output_summary(width: u32, height: u32, factor: f32) -> String {
+    let (out_w, out_h) = output_dimensions(width, height, factor);
+    let megapixels = f64::from(out_w) * f64::from(out_h) / 1.0e6;
+    format!("→ {out_w} × {out_h} px ({megapixels:.1} MP, {factor:.2}×)")
+}
+
+/// `size`, or the smaller size at which `text` fits `available` on one line.
+fn size_to_fit(text: &str, size: Pixels, available: Pixels, window: &Window) -> Pixels {
+    let style = window.text_style();
+    let width = window
+        .text_system()
+        .layout_line(text, size, &[style.to_run(text.len())], None)
+        .width;
+    if width <= available {
+        size
+    } else {
+        // Slightly under, because glyph widths do not scale exactly.
+        size * (available / width * 0.98)
+    }
+}
+
 impl Render for GpuPipelineControls {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let fs = self.font_size_scale;
         let sep = || div().h(px(1.0)).bg(rgba(0x44_44_44_FF));
 
         // --- Resize section ---
-        let auto_resolved = self.effective_resize_factor();
-        let auto_on = self.resize_auto;
+        let effective_factor = self.effective_resize_factor();
+        let resize_mode = self.resize_mode;
         let selected_factor = self.resize_factor;
         let label_for = |f: f32| match f {
             f if (f - 0.25).abs() < 0.001 => "¼×",
@@ -767,9 +794,9 @@ impl Render for GpuPipelineControls {
             f if (f - 4.0).abs() < 0.001 => "4×",
             _ => "?",
         };
-        let mut button_row = div().flex().items_center().gap(px(4.0));
+        let mut button_row = resize_row("Scale", fs);
         for &f in RESIZE_CHOICES.iter() {
-            let active = !auto_on && (selected_factor - f).abs() < 0.001;
+            let active = resize_mode == ResizeMode::Factor && (selected_factor - f).abs() < 0.001;
             let disabled = self.factor_exceeds_gpu_limits(f);
             button_row = button_row.child(resize_button(
                 label_for(f),
@@ -777,40 +804,47 @@ impl Render for GpuPipelineControls {
                 disabled,
                 fs,
                 cx.listener(move |this, _evt: &MouseDownEvent, _window, cx| {
-                    this.resize_auto = false;
+                    this.resize_mode = ResizeMode::Factor;
                     this.resize_factor = f;
                     cx.emit(GpuPipelineControlsEvent::ParametersChanged);
                     cx.notify();
                 }),
             ));
         }
-        let auto_label_owned = if auto_on {
-            format!("Auto ({:.2}×)", auto_resolved)
-        } else {
-            "Auto".to_string()
-        };
-        button_row = button_row.child(
-            div()
-                .id("gpu-rs-auto")
-                .px(px(8.0))
-                .py(px(3.0))
-                .border_1()
-                .border_color(rgb(0x666666))
-                .rounded(px(3.0))
-                .cursor_pointer()
-                .when(auto_on, |d| d.bg(rgb(0x4080FF)))
-                .text_size(scaled_text_size(11.0, fs))
-                .text_color(Colors::text())
-                .child(auto_label_owned)
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _evt: &MouseDownEvent, _window, cx| {
-                        this.resize_auto = !this.resize_auto;
-                        cx.emit(GpuPipelineControlsEvent::ParametersChanged);
-                        cx.notify();
-                    }),
-                ),
-        );
+        let mut target_row = resize_row("Target", fs);
+        // A target's factor already respects the GPU limit, so a target is out of
+        // reach only when the source image itself is too large.
+        let source_too_large = self.factor_exceeds_gpu_limits(1.0);
+        for target in ResizeTarget::ALL {
+            target_row = target_row.child(resize_button(
+                target.label(),
+                resize_mode == ResizeMode::Target(target),
+                source_too_large,
+                fs,
+                cx.listener(move |this, _evt: &MouseDownEvent, _window, cx| {
+                    this.resize_mode = ResizeMode::Target(target);
+                    cx.emit(GpuPipelineControlsEvent::ParametersChanged);
+                    cx.notify();
+                }),
+            ));
+        }
+        let output_line = self
+            .image_dimensions
+            .filter(|_| !self.factor_exceeds_gpu_limits(effective_factor))
+            .map(|(w, h)| {
+                let text = output_summary(w, h, effective_factor);
+                let available = window.viewport_size().width - Spacing::lg() * 2.0;
+                div()
+                    .text_size(size_to_fit(
+                        &text,
+                        scaled_text_size(11.0, fs),
+                        available,
+                        window,
+                    ))
+                    .whitespace_nowrap()
+                    .text_color(rgb(0xAAAAAA))
+                    .child(text)
+            });
         let resize_section = div()
             .flex()
             .flex_col()
@@ -822,7 +856,9 @@ impl Render for GpuPipelineControls {
                     .font_weight(FontWeight::BOLD)
                     .child("Resize"),
             )
-            .child(button_row);
+            .child(button_row)
+            .child(target_row)
+            .children(output_line);
 
         // --- Presets section ---
         // Dropdown on its own line; name input + Save / Del on the next.

@@ -23,10 +23,12 @@ mod cache;
 pub mod device;
 mod pipeline;
 mod readback;
+pub mod resize;
 pub mod unified;
 
 #[allow(unused_imports)] // Public surface for the not-yet-wired UI layer.
 pub use device::{GpuContext, GpuError, get_context};
+pub use resize::{ResizeMode, ResizeTarget};
 #[allow(unused_imports)] // Public surface for the not-yet-wired UI layer.
 pub use unified::{
     BcParams, EqualizeParams, HueParams, LcParams, UnifiedParams, VibranceParams, process_pipeline,

@@ -3,17 +3,9 @@ use crate::utils::debug_eprintln;
 
 impl Render for App {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Push current image dimensions to the GPU-pipeline controls so its
-        // Auto-resize button can pick the right factor.  Cheap: the setter
-        // short-circuits if dims are unchanged and never triggers a re-render
-        // on its own.
-        let current_dims = self
-            .viewer
-            .current_image
-            .as_ref()
-            .map(|i| (i.width, i.height));
-        self.gpu_pipeline_controls
-            .update(cx, |c, _| c.set_image_dimensions(current_dims));
+        // Keep the GPU-pipeline controls' output size and button states
+        // current even while the pipeline is switched off.
+        self.push_gpu_pipeline_dimensions(cx);
 
         // Auto-dismiss toast after 2.5 seconds
         if let Some(ref toast) = self.toast {

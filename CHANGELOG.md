@@ -5,6 +5,26 @@ All notable changes to RPView will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.32.0] - 2026-12-30
+
+### Added
+- **GPU Pipeline Resize has a Target row (1K, 2K, 4K, 8K).**  A target is a pixel count (4K = as many pixels as 4096 x 4096, 16.8 MP); each image is scaled up or down by the exact factor that reaches it, recomputed on navigation.  The factor is held back to the GPU’s max texture dimension for long panoramas, and the buttons are disabled when the source itself exceeds that limit.
+- **A line under the Resize buttons shows the output size, megapixels and factor.**  It is always one line, shrinking to fit.
+
+### Changed
+- **The GPU texture cache is also limited by total pixels** (100 MP per LRU), so sets of 8K output cannot pile up to over 6 GB.
+
+### Removed
+- **The Auto resize button**, which picked one of the fixed factors to fit within 4096 px.  The 4K target replaces it.
+
+### Fixed
+- **bug-0012: the size-dependent resize factor no longer lags behind navigation.**  After moving to another image, it was computed from the previous image’s dimensions.
+- **bug-0022: presets record the resize mode.**  They now save `resize_mode`; older presets load as a fixed factor.
+- **An in-flight GPU job is cancelled when the next image needs no processing.**  Previously its result could install on the wrong image.  bug-0024 stays open for its other paths.
+
+### Filed
+- **plan-0004: capture rpview’s own windows from the command line**, with a prototype in `plans/plan-0004/probe.rs`.
+
 ## [0.31.1] - 2026-12-29
 
 ### Fixed

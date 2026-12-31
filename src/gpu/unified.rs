@@ -25,6 +25,7 @@ use bytemuck::{Pod, Zeroable};
 
 use crate::gpu::cache;
 use crate::gpu::device::{GpuContext, GpuError, get_context};
+use crate::gpu::resize::{is_resize, output_dimensions};
 use crate::gpu::{pipeline, readback};
 
 // --- Per-stage param types ------------------------------------------------
@@ -652,7 +653,7 @@ pub fn process_pipeline(
     height: u32,
     params: &UnifiedParams,
 ) -> Result<(Vec<u8>, u32, u32), GpuError> {
-    let resize = (params.resize_factor - 1.0).abs() >= 0.001;
+    let resize = is_resize(params.resize_factor);
     if !resize && params.is_identity() {
         return Ok((rgba_to_bgra_passthrough(rgba), width, height));
     }
@@ -664,13 +665,7 @@ pub fn process_pipeline(
     // resize path the standalone `decode_oklab` dispatch is skipped.  When
     // `resize` is false, source dims equal output dims and the original
     // `encode_decode` runs straight from source into `buf_a`.
-    let (out_w, out_h) = if resize {
-        let w2 = ((width as f32) * params.resize_factor).round().max(1.0) as u32;
-        let h2 = ((height as f32) * params.resize_factor).round().max(1.0) as u32;
-        (w2, h2)
-    } else {
-        (width, height)
-    };
+    let (out_w, out_h) = output_dimensions(width, height, params.resize_factor);
 
     let ctx = get_context().ok_or(GpuError::NoAdapter)?;
 

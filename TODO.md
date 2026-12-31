@@ -60,7 +60,7 @@ Platform and input correctness:
 
 ### Phase D — Medium code fixes (grouped by subsystem)
 
-GPU pipeline: `bug-0018` (playback starves frame cache), `bug-0012` (auto-resize uses stale dims), `bug-0016` (panicked worker wedges pipeline), `bug-0013` (errors silent in release + Auto not limit-gated).
+GPU pipeline: `bug-0018` (playback starves frame cache), `bug-0016` (panicked worker wedges pipeline), `bug-0013` (errors silent in release + misleading size in the error).
 Zoom/pan: `bug-0060` (Z-drag bypasses pan constraints), `bug-0026` (incremental zoom not anchored).
 Animation: `bug-0028` (manual frame step hits uncached frames), `bug-0061` (zero-delay GIFs play at refresh rate), `bug-0001` (frame cache non-atomic writes).
 SVG: `bug-0056` (re-raster ignores Retina scale factor), `bug-0057` (temp PNG leak).
@@ -2702,7 +2702,7 @@ floating GPU Pipeline window (Shift+Cmd+G).
 - [x] Brightness/Contrast (OKLab math, Midpoint-pivoted)
 - [x] Vibrance with merged Saturation
 - [x] Hue Rotation (OKLCh)
-- [x] Per-pipeline `resize_factor` with explicit ¼×/½×/1×/2×/4×/Auto buttons
+- [x] Per-pipeline `resize_factor` with explicit ¼×/½×/1×/2×/4× buttons, and 1K/2K/4K/8K target-size buttons
 - [x] Logarithmic Radius slider (4–1000 px), resize-aware
 - [x] Hue centered on 0.5 = 0° with ±180° travel
 - [x] Shared Midpoint pivot between LC and Global Contrast
