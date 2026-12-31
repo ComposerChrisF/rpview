@@ -10,7 +10,7 @@ Work the phases in order.  Within a phase, items are grouped by subsystem to min
 
 ### Phase A — Decisions needed from Chris (blocks the fixes marked with them)
 
-Eleven reports end in an explicit decision.  Answer these first (a single review pass over the “Decision required” / “Resolution options” sections is enough):
+Ten reports end in an explicit decision.  Answer these first (a single review pass over the “Decision required” / “Resolution options” sections is enough):
 
 - [ ] `bug-0041` — Esc semantics in settings: close-and-save vs true cancel (blocks 0041, parts of 0038, 0051)
 - [ ] `bug-0039` — per-field ruling on 8 dead settings: implement vs remove (blocks parts of 0051)
@@ -18,7 +18,6 @@ Eleven reports end in an explicit decision.  Answer these first (a single review
 - [ ] `bug-0004` — keyboard confirm for delete: add Enter binding vs drop dead action
 - [ ] `bug-0006` — Windows delete key: bind Ctrl+Delete too vs relabel docs
 - [ ] `bug-0010` — may fit-to-window go below the 10% zoom floor?
-- [ ] `bug-0015` — LC radius 30 px quantization: fix (also in PSP3?) vs document parity
 - [ ] `bug-0033` — restore per-image cache purge vs strike the TODO claim
 - [ ] `bug-0034` — zoom range vs apparent-size preservation: document exception vs clamp
 - [ ] `bug-0045` — bind bare `F` for the filter window vs strike from DESIGN.md
@@ -70,7 +69,7 @@ Loading: `bug-0064` (an image whose header reads but whose pixels do not decode 
 
 ### Phase E — Low-severity fixes and cleanups
 
-`bug-0002` (animation load errors swallowed), `bug-0003` (`--help` names wrong settings key — one-word fix), `bug-0005` (debug overlay “File Size” mislabel), `bug-0007` (delete-last-image blank window), `bug-0008` (drop errors silent), `bug-0011` (window bounds restored offscreen), `bug-0014` (Lanczos straight-alpha fringing), `bug-0019`–`bug-0023` (GPU presets: delete gate, stale dropdown, name collisions, resize-auto capture, test pollution), `bug-0025` (help overlay stale LC / missing shortcuts), `bug-0037` (settings applied only after restart), `bug-0054` (grouped stale comments), plus the Phase-A decision outcomes (`bug-0004`, `bug-0006`, `bug-0010`, `bug-0015`, `bug-0031`, `bug-0033`, `bug-0034`, `bug-0045`, `bug-0049`).
+`bug-0002` (animation load errors swallowed), `bug-0003` (`--help` names wrong settings key — one-word fix), `bug-0005` (debug overlay “File Size” mislabel), `bug-0007` (delete-last-image blank window), `bug-0008` (drop errors silent), `bug-0011` (window bounds restored offscreen), `bug-0014` (Lanczos straight-alpha fringing), `bug-0019`–`bug-0023` (GPU presets: delete gate, stale dropdown, name collisions, resize-auto capture, test pollution), `bug-0025` (help overlay stale LC / missing shortcuts), `bug-0037` (settings applied only after restart), `bug-0054` (grouped stale comments), plus the Phase-A decision outcomes (`bug-0004`, `bug-0006`, `bug-0010`, `bug-0031`, `bug-0033`, `bug-0034`, `bug-0045`, `bug-0049`).
 
 ### Phase F — Documentation rewrites (LAST — must describe post-fix behavior)
 

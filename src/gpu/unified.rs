@@ -32,7 +32,8 @@ use crate::gpu::{pipeline, readback};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LcParams {
-    /// Spatial scale of the local neighborhood, in pixels.  4–200, default 60.
+    /// Spatial scale of the local neighborhood, in _source_ pixels, so that
+    /// the effect keeps its look at every resize factor.  Default 60.
     /// Drives both the `strength` Gaussian reach and the CLAHE tile size.
     pub radius: f32,
     /// Overall intensity of the deviation-from-mean local contrast. 0–2,
@@ -51,7 +52,7 @@ pub struct LcParams {
     /// the CPU `contrast_doc`).  When off, none of the `doc_*` fields below
     /// have any effect.  Default false.
     pub doc_enabled: bool,
-    /// Spatial scale (in pixels) of the local gray-point estimate for the
+    /// Spatial scale (in _source_ pixels) of the local gray-point estimate for the
     /// document curve — independent of `radius` (which scales Strength/CLAHE).
     /// Drives the doc tile grid via `clahe_grid`.  Default 60.
     pub doc_radius: f32,
@@ -566,12 +567,13 @@ fn doc_buffers(ctx: &GpuContext) -> &'static DocBuffers {
     })
 }
 
-/// Choose the CLAHE tile grid for an image of `w × h` whose LC neighborhood is
-/// `radius` pixels.  Tile size tracks the radius (the locality scale the user
-/// already dialed in); clamped so each axis has 1..=`CLAHE_MAX_TILES_PER_AXIS`
-/// tiles and a tile is never smaller than ~64 px (tiny tiles give noisy
-/// histograms and buy nothing).
-fn clahe_grid(w: u32, h: u32, radius: f32) -> (u32, u32) {
+/// Choose the CLAHE tile grid for a _source_ image of `w × h` whose LC
+/// neighborhood is `radius` source pixels.  Tile size tracks the radius (the
+/// locality scale the user already dialed in); clamped so each axis has
+/// 1..=`CLAHE_MAX_TILES_PER_AXIS` tiles and a tile is never smaller than ~64 px
+/// (tiny tiles give noisy histograms and buy nothing).  Computed from the
+/// source, never the output, so the grid is the same at every resize factor.
+pub fn clahe_grid(w: u32, h: u32, radius: f32) -> (u32, u32) {
     let tile = radius.max(64.0);
     let nx = ((w as f32 / tile).round() as u32).clamp(1, CLAHE_MAX_TILES_PER_AXIS);
     let ny = ((h as f32 / tile).round() as u32).clamp(1, CLAHE_MAX_TILES_PER_AXIS);
@@ -770,7 +772,7 @@ pub fn process_pipeline(
             {
                 if lc.has_strength() {
                     let make_u = |axis: f32| LcUniforms {
-                        radius: lc.radius,
+                        radius: lc.radius * params.resize_factor,
                         strength: lc.strength,
                         axis,
                         image_width: out_w as f32,
@@ -813,7 +815,7 @@ pub fn process_pipeline(
                 }
 
                 if lc.has_clahe() {
-                    let (nx, ny) = clahe_grid(out_w, out_h, lc.radius);
+                    let (nx, ny) = clahe_grid(width, height, lc.radius);
                     let bufs = clahe_buffers(ctx);
                     let u = ClaheUniforms {
                         nx,
@@ -877,7 +879,7 @@ pub fn process_pipeline(
                 // Self-contained (own histogram → stats → apply), runs last so
                 // its gray-point reflects the post-strength/CLAHE L.
                 if lc.has_doc() {
-                    let (nx, ny) = clahe_grid(out_w, out_h, lc.doc_radius);
+                    let (nx, ny) = clahe_grid(width, height, lc.doc_radius);
                     let bufs = doc_buffers(ctx);
                     let u = DocUniforms {
                         nx,

@@ -11,7 +11,7 @@
 5. `src/utils/settings_io.rs:33` — doc comment says the last-resort fallback is `./rpview_settings.json`; the code produces `./settings.json` (`:45,53`).
 6. `src/utils/settings_io.rs:303` — test `test_save_creates_parent_directory` asserts the save **fails** (the body comment says so); rename to `test_save_does_not_create_parent_directory`.
 7. `src/gpu/mod.rs:16` — “Pipeline order: LC → SBC → Vibrance → Hue”: missing Equalize and Document Contrast; “SBC” is stale naming (authoritative order in `unified.rs:8-13`).
-8. `src/gpu/unified.rs:34-36` — `LcParams::radius` documented “4–200, default 60”; controls map 4–1000 px × resize factor.
+8. (Fixed.)
 9. `src/gpu/unified.rs:185-188` — `HueParams::hue` documented “0.0–1.0 … 0.5 = 180°”; controls send −0.5…+0.5 (math wraps, doc misleads).
 10. `src/gpu/mod.rs:239-243` — test header for `equalize_zero_runs_full_pipeline` claims the histogram pass runs; identity params take the CPU passthrough (`unified.rs:653-656`), as the inline comment at `mod.rs:258-260` correctly states.  Fix the header (or make the test set a non-identity param if exercising the encoder split is wanted).
 
@@ -23,7 +23,7 @@ Not applicable (comments only); each item is verifiable by reading the cited lin
 
 ## Suggested Fix
 
-Apply the ten one-line edits.  None changes behavior; item 6 renames a test; item 10 may optionally strengthen a test.
+Apply the nine one-line edits.  None changes behavior; item 6 renames a test; item 10 may optionally strengthen a test.
 
 ## Why This Fix
 

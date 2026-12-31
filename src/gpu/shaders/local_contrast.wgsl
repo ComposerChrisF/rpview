@@ -36,6 +36,13 @@ fn loadL(coord: vec2<i32>, dims: vec2<i32>) -> f32 {
   return textureLoad(Input, clamped, 0).r;
 }
 
+// L at a fractional position along `axis`, interpolated between two pixels.
+fn sampleL(origin: vec2<i32>, axis: vec2<i32>, offset: f32, dims: vec2<i32>) -> f32 {
+  let whole = floor(offset);
+  let near = origin + axis * i32(whole);
+  return mix(loadL(near, dims), loadL(near + axis, dims), offset - whole);
+}
+
 @compute @workgroup_size(16, 16, 1)
 fn main(
   @builtin(global_invocation_id) gid: vec3<u32>,
@@ -45,28 +52,28 @@ fn main(
   let dims = vec2<i32>(textureDimensions(Input));
   let horizontal = u.Axis < 0.5;
 
-  let stride = max(1u, u32(u.Radius / f32(MAX_SAMPLES)));
-  let samples = min(MAX_SAMPLES, u32(ceil(u.Radius / f32(stride))));
-  let sigma = max(f32(samples) / 3.0, 0.3);
+  // Fractional, so that the reach follows Radius exactly.  A whole-pixel
+  // stride, as in PSP3, would step it in bands of MAX_SAMPLES pixels.
+  let stride = max(1.0, u.Radius / f32(MAX_SAMPLES));
+  let samples = min(MAX_SAMPLES, u32(ceil(u.Radius / stride)));
+  let sigma = max(u.Radius / stride / 3.0, 0.3);
 
   let tile_origin = vec2<i32>(wid.xy) * i32(TILE);
 
   // Phase 1: cooperative load of L into shared memory.
   if (horizontal) {
-    let base_x = tile_origin.x - i32(samples) * i32(stride);
-    let y = tile_origin.y + i32(lid.y);
+    let row_origin = vec2<i32>(tile_origin.x, tile_origin.y + i32(lid.y));
     let cache_row_offset = lid.y * STRIP;
     for (var i: u32 = lid.x; i < STRIP; i = i + TILE) {
-      let src_x = base_x + i32(i) * i32(stride);
-      cache[cache_row_offset + i] = loadL(vec2<i32>(src_x, y), dims);
+      let offset = (f32(i) - f32(samples)) * stride;
+      cache[cache_row_offset + i] = sampleL(row_origin, vec2<i32>(1, 0), offset, dims);
     }
   } else {
-    let base_y = tile_origin.y - i32(samples) * i32(stride);
-    let x = tile_origin.x + i32(lid.x);
+    let col_origin = vec2<i32>(tile_origin.x + i32(lid.x), tile_origin.y);
     let cache_col_offset = lid.x * STRIP;
     for (var i: u32 = lid.y; i < STRIP; i = i + TILE) {
-      let src_y = base_y + i32(i) * i32(stride);
-      cache[cache_col_offset + i] = loadL(vec2<i32>(x, src_y), dims);
+      let offset = (f32(i) - f32(samples)) * stride;
+      cache[cache_col_offset + i] = sampleL(col_origin, vec2<i32>(0, 1), offset, dims);
     }
   }
 
@@ -78,11 +85,11 @@ fn main(
 
   var blurred_L = 0.0;
   var weight_sum = 0.0;
-  let range = min(2u * samples + u32(ceil(f32(TILE) / f32(stride))), STRIP);
+  let range = min(2u * samples + u32(ceil(f32(TILE) / stride)), STRIP);
 
   if (horizontal) {
     let cache_row_offset = lid.y * STRIP;
-    let center_f = f32(samples) + f32(lid.x) / f32(stride);
+    let center_f = f32(samples) + f32(lid.x) / stride;
     for (var d: u32 = 0u; d < range; d = d + 1u) {
       let w = gaussian(f32(d) - center_f, sigma);
       blurred_L = blurred_L + w * cache[cache_row_offset + d];
@@ -90,7 +97,7 @@ fn main(
     }
   } else {
     let cache_col_offset = lid.x * STRIP;
-    let center_f = f32(samples) + f32(lid.y) / f32(stride);
+    let center_f = f32(samples) + f32(lid.y) / stride;
     for (var d: u32 = 0u; d < range; d = d + 1u) {
       let w = gaussian(f32(d) - center_f, sigma);
       blurred_L = blurred_L + w * cache[cache_col_offset + d];

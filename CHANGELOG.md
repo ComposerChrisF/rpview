@@ -5,6 +5,18 @@ All notable changes to RPView will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.34.0] - 2026-12-30
+
+### Added
+- **Hovering over Local Contrast’s Radius or Document Contrast’s Region Size shows the size in the output and in the source.**  For regions, it is the size actually in use.
+
+### Changed
+- **Radius and Region Size are in source-image pixels, so the look stays the same at every Resize.**  Regions had a 64 px minimum counted in output pixels; the region grid now comes from the source image.
+
+### Fixed
+- **bug-0015: the Strength blur’s reach stepped in bands of 30 output pixels; it now follows Radius exactly.**  The change shows at 1x too: a Radius above 30 that is not a multiple of 30 now blurs at its true size, so such presets look a little stronger (45 used to act as 30).  The default of 60 is unchanged.  This differs from the PSP3 original on purpose.
+- **The end of the GPU Pipeline window, with the Reset all button, can be scrolled into view.**
+
 ## [0.33.0] - 2026-12-30
 
 ### Added

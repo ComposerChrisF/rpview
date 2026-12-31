@@ -31,7 +31,8 @@ pub use device::{GpuContext, GpuError, get_context};
 pub use resize::{ResizeBound, ResizeMode, ResizeTarget};
 #[allow(unused_imports)] // Public surface for the not-yet-wired UI layer.
 pub use unified::{
-    BcParams, EqualizeParams, HueParams, LcParams, UnifiedParams, VibranceParams, process_pipeline,
+    BcParams, EqualizeParams, HueParams, LcParams, UnifiedParams, VibranceParams, clahe_grid,
+    process_pipeline,
 };
 
 /// Shared OKLab + sRGB↔linear helpers, prepended to every shader that needs
@@ -370,5 +371,105 @@ mod tests {
         let (out, ow, oh) = process_pipeline(&rgba, w, h, &params).unwrap();
         assert_eq!((ow, oh), (w, h));
         assert_eq!(out.len(), (w * h * 4) as usize);
+    }
+
+    /// Dark-to-light soft blobs: detail at several scales, but smooth enough
+    /// that resizing alone changes almost nothing.
+    fn blobs(w: u32, h: u32) -> Vec<u8> {
+        let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                let (x, y) = (x as f32, y as f32);
+                let v = 0.45
+                    + 0.18 * (x / 9.0).sin() * (y / 11.0).cos()
+                    + 0.12 * (x / 31.0 + y / 47.0).sin()
+                    + 0.15 * ((x - y) / 90.0).cos();
+                let v = (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+                rgba.extend_from_slice(&[v, v, v, 255]);
+            }
+        }
+        rgba
+    }
+
+    /// Green channel of `out`, averaged over `f × f` blocks.
+    fn shrink(out: &[u8], w: u32, f: u32) -> Vec<f32> {
+        let h = out.len() as u32 / 4 / w;
+        let mut small = Vec::new();
+        for y in 0..h / f {
+            for x in 0..w / f {
+                let mut sum = 0.0;
+                for dy in 0..f {
+                    for dx in 0..f {
+                        sum += f32::from(out[(((y * f + dy) * w + x * f + dx) * 4 + 1) as usize]);
+                    }
+                }
+                small.push(sum / (f * f) as f32);
+            }
+        }
+        small
+    }
+
+    /// The Local Contrast sizes are in source pixels, so an effect must look the
+    /// same at every resize factor.  The radii are ones that a limit counted in
+    /// output pixels gets wrong: the region floor (32) and the blur's sample
+    /// spacing (29, 45).
+    #[test]
+    fn lc_effects_look_the_same_at_every_resize_factor() {
+        if !require_gpu() {
+            return;
+        }
+        const MAX_RMS_DIFF: f32 = 3.0;
+        let (w, h) = (640u32, 480u32);
+        let rgba = blobs(w, h);
+        let off = LcParams {
+            strength: 0.0,
+            ..Default::default()
+        };
+        let strength = |radius| LcParams {
+            radius,
+            strength: 1.0,
+            ..off
+        };
+        let cases = [
+            ("strength 29", strength(29.0)),
+            ("strength 45", strength(45.0)),
+            (
+                "shadows and highlights 32",
+                LcParams {
+                    radius: 32.0,
+                    shadows: 1.0,
+                    highlights: 1.0,
+                    ..off
+                },
+            ),
+            (
+                "document 32",
+                LcParams {
+                    doc_enabled: true,
+                    doc_radius: 32.0,
+                    ..off
+                },
+            ),
+        ];
+        for (name, lc) in cases {
+            let run = |resize_factor| {
+                let params = UnifiedParams {
+                    resize_factor,
+                    lc: Some(lc),
+                    ..Default::default()
+                };
+                let (out, out_w, _) = process_pipeline(&rgba, w, h, &params).unwrap();
+                (out, out_w)
+            };
+            // Compare at half size, which every output here divides into.
+            let at_half = |(out, out_w): (Vec<u8>, u32)| shrink(&out, out_w, out_w / (w / 2));
+            let reference = at_half(run(1.0));
+            for factor in [0.5, 2.0] {
+                let resized = at_half(run(factor));
+                let squares = reference.iter().zip(&resized).map(|(a, b)| (a - b).powi(2));
+                let rms = (squares.sum::<f32>() / reference.len() as f32).sqrt();
+                assert!(rms <= MAX_RMS_DIFF, "{name} at {factor}x: rms diff {rms}");
+            }
+        }
     }
 }

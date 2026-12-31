@@ -15,12 +15,13 @@
 use crate::gpu::resize::output_dimensions;
 use crate::gpu::{
     BcParams, EqualizeParams, HueParams, LcParams, ResizeBound, ResizeMode, ResizeTarget,
-    UnifiedParams, VibranceParams,
+    UnifiedParams, VibranceParams, clahe_grid,
 };
 use crate::utils::gpu_presets::{self, GpuPreset};
 use crate::utils::style::{Colors, Spacing, scaled_text_size};
 use ccf_gpui_widgets::prelude::{
-    Dropdown, DropdownEvent, Slider, SliderEvent, TextInput, TextInputEvent, scrollable_vertical,
+    Dropdown, DropdownEvent, Slider, SliderEvent, TextInput, TextInputEvent, Tooltip,
+    scrollable_vertical,
 };
 use gpui::prelude::FluentBuilder;
 use gpui::*;
@@ -34,8 +35,8 @@ pub enum GpuPipelineControlsEvent {
 /// Discrete resize choices the user can pick from explicit buttons.
 pub const RESIZE_CHOICES: [f32; 5] = [0.25, 0.5, 1.0, 2.0, 4.0];
 
-/// LC Radius slider bounds — _in source-image pixels_, before the
-/// resize-factor multiplier is applied.  The slider position itself is
+/// LC Radius slider bounds — _in source-image pixels_; the pipeline applies
+/// the resize factor.  The slider position itself is
 /// normalized to 0..1 and mapped logarithmically across this range so a
 /// drag of 5 % near the bottom shifts the radius by a few pixels while a
 /// 5 % drag near the top shifts it by tens.
@@ -465,20 +466,16 @@ impl GpuPipelineControls {
     }
 
     /// Per-slider transformations:
-    /// * **Radius** is logarithmic in slider position (fine control near the
-    ///   low end) and is interpreted as a radius in *source* pixels.  We
-    ///   multiply by the effective resize factor so a "60 px at native"
-    ///   radius is applied as 240 px on a 4× upscaled buffer (or 15 px on a
-    ///   ¼× downscaled buffer) — the perceptual reach stays constant.
+    /// * **Radius** and **Region Size** are logarithmic in slider position
+    ///   (fine control near the low end) and are in *source* pixels.  The
+    ///   pipeline scales them by the resize factor, so the look stays the same
+    ///   at every output size.
     /// * **Midpoint** is shared between the LC and BC stages.
     /// * **Hue** slider is centered on 0.5 (no rotation); the shader takes
     ///   turns directly, so we subtract 0.5 here.
     pub fn get_params(&self, cx: &App) -> UnifiedParams {
         let midpoint = self.lc_midpoint.read(cx).value() as f32;
         let resize = self.effective_resize_factor();
-        let to_effective = |t: f32| radius_t_to_displayed(t) * resize;
-        let radius_effective = to_effective(self.lc_radius.read(cx).value() as f32);
-        let doc_radius_effective = to_effective(self.lc_doc_radius.read(cx).value() as f32);
 
         // Local Contrast (Strength/CLAHE) and Document Contrast are gated
         // independently: each section's own enable controls only its own
@@ -491,7 +488,7 @@ impl GpuPipelineControls {
         UnifiedParams {
             resize_factor: resize,
             lc: (lc_on || doc_on).then(|| LcParams {
-                radius: radius_effective,
+                radius: radius_t_to_displayed(self.lc_radius.read(cx).value() as f32),
                 strength: if lc_on {
                     self.lc_strength.read(cx).value() as f32
                 } else {
@@ -508,7 +505,7 @@ impl GpuPipelineControls {
                     0.0
                 },
                 doc_enabled: doc_on,
-                doc_radius: doc_radius_effective,
+                doc_radius: radius_t_to_displayed(self.lc_doc_radius.read(cx).value() as f32),
                 doc_contrast: self.lc_doc_contrast.read(cx).value() as f32,
                 doc_mix: self.lc_doc_mix.read(cx).value() as f32,
                 doc_tilt_black: self.lc_doc_tilt_black.read(cx).value() as f32,
@@ -589,7 +586,7 @@ impl GpuPipelineControls {
 /// Slider row with label + numeric readout.
 fn slider_row(
     label: &str,
-    value_text: String,
+    value: impl IntoElement,
     slider: Entity<Slider>,
     font_size_scale: f32,
 ) -> impl IntoElement {
@@ -613,10 +610,42 @@ fn slider_row(
                         .text_size(scaled_text_size(11.0, font_size_scale))
                         .text_color(rgb(0xAAAAAA))
                         .font_weight(FontWeight::BOLD)
-                        .child(value_text),
+                        .child(value),
                 ),
         )
         .child(slider)
+}
+
+/// Readout of a size in source pixels, with a tooltip for the size in use.
+fn size_readout(id: &'static str, size: f32, tooltip: String) -> impl IntoElement {
+    let tooltip = SharedString::from(tooltip);
+    div()
+        .id(id)
+        .child(format!("{size:.0} px"))
+        .tooltip(move |_window, cx| cx.new(|_cx| Tooltip::new(tooltip.clone())).into())
+}
+
+/// Tooltip for a blur radius, which is applied exactly as set.
+fn radius_tooltip(radius: f32, factor: f32) -> String {
+    format!(
+        "{:.0} px in the output\n{radius:.0} px in the source",
+        radius * factor
+    )
+}
+
+/// Tooltip for a region size.  The image is divided into a whole number of
+/// regions, within limits, so the size in use can differ from the one set.
+fn region_tooltip(size: f32, (w, h): (u32, u32), factor: f32) -> String {
+    let (nx, ny) = clahe_grid(w, h, size);
+    let (out_w, out_h) = output_dimensions(w, h, factor);
+    let side = |length: u32, count: u32| f64::from(length) / f64::from(count);
+    format!(
+        "Actual regions:\n{:.0} × {:.0} px in the output\n{:.0} × {:.0} px in the source",
+        side(out_w, nx),
+        side(out_h, ny),
+        side(w, nx),
+        side(h, ny),
+    )
 }
 
 /// Compact checkbox row for a sub-toggle inside a stage section (e.g. the
@@ -997,13 +1026,30 @@ impl Render for GpuPipelineControls {
         let lc_doc_adjust_xition = self.lc_doc_adjust_xition;
         let lc_doc_use_median = self.lc_doc_use_median;
 
+        let mut lc_radius_tooltip = radius_tooltip(lc_radius_displayed, effective_factor);
+        let mut lc_doc_radius_tooltip = radius_tooltip(lc_doc_radius_displayed, effective_factor);
+        if let Some(dims) = self.image_dimensions {
+            lc_doc_radius_tooltip = region_tooltip(lc_doc_radius_displayed, dims, effective_factor);
+            // Radius also sets the regions of these two.
+            if lc_shadows_v > 0.0 || lc_highlights_v > 0.0 {
+                lc_radius_tooltip = format!(
+                    "{lc_radius_tooltip}\n\nShadows and Highlights\n{}",
+                    region_tooltip(lc_radius_displayed, dims, effective_factor)
+                );
+            }
+        }
+
         let doc_body = div()
             .flex()
             .flex_col()
             .gap(px(6.0))
             .child(slider_row(
                 "Region Size",
-                format!("{:.0} px", lc_doc_radius_displayed),
+                size_readout(
+                    "gpu-doc-region-size",
+                    lc_doc_radius_displayed,
+                    lc_doc_radius_tooltip,
+                ),
                 self.lc_doc_radius.clone(),
                 fs,
             ))
@@ -1080,7 +1126,7 @@ impl Render for GpuPipelineControls {
             .when(self.lc_expanded, |d| {
                 d.child(slider_row(
                     "Radius",
-                    format!("{:.0} px", lc_radius_displayed),
+                    size_readout("gpu-lc-radius", lc_radius_displayed, lc_radius_tooltip),
                     self.lc_radius.clone(),
                     fs,
                 ))
@@ -1321,35 +1367,67 @@ impl Render for GpuPipelineControls {
                     .font_weight(FontWeight::BOLD)
                     .child("GPU Pipeline"),
             )
+            // The wrapper gives the scroll area the height left under the title;
+            // by itself it takes the whole window's, and its end is cut off.
             .child(
-                scrollable_vertical(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(Spacing::md())
-                        .px(Spacing::lg())
-                        .pb(Spacing::lg())
-                        .child(sep())
-                        .child(preset_section)
-                        .child(sep())
-                        .child(resize_section)
-                        .child(sep())
-                        .child(lc_section)
-                        .child(sep())
-                        .child(doc_section)
-                        .child(sep())
-                        .child(bc_section)
-                        .child(sep())
-                        .child(vibrance_section)
-                        .child(sep())
-                        .child(hue_section)
-                        .child(sep())
-                        .child(equalize_section)
-                        .child(sep())
-                        .child(reset_row),
-                )
-                .with_scroll_handle(self.scroll_handle.clone())
-                .id("gpu-pipeline-scroll"),
+                div().flex_1().min_h_0().child(
+                    scrollable_vertical(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(Spacing::md())
+                            .px(Spacing::lg())
+                            .pb(Spacing::lg())
+                            .child(sep())
+                            .child(preset_section)
+                            .child(sep())
+                            .child(resize_section)
+                            .child(sep())
+                            .child(lc_section)
+                            .child(sep())
+                            .child(doc_section)
+                            .child(sep())
+                            .child(bc_section)
+                            .child(sep())
+                            .child(vibrance_section)
+                            .child(sep())
+                            .child(hue_section)
+                            .child(sep())
+                            .child(equalize_section)
+                            .child(sep())
+                            .child(reset_row),
+                    )
+                    .with_scroll_handle(self.scroll_handle.clone())
+                    .id("gpu-pipeline-scroll"),
+                ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Not a glob, which would replace `test` with the attribute from GPUI.
+    use super::{radius_tooltip, region_tooltip};
+
+    #[test]
+    fn radius_tooltip_scales_with_the_resize() {
+        assert_eq!(
+            radius_tooltip(60.0, 2.0),
+            "120 px in the output\n60 px in the source"
+        );
+    }
+
+    #[test]
+    fn region_tooltip_shows_the_regions_in_use() {
+        // Set within the limits: ten regions by eight.
+        assert_eq!(
+            region_tooltip(100.0, (1000, 800), 2.0),
+            "Actual regions:\n200 × 200 px in the output\n100 × 100 px in the source"
+        );
+        // Set too small for a large image, which has at most 16 per axis.
+        assert_eq!(
+            region_tooltip(60.0, (4000, 3200), 0.5),
+            "Actual regions:\n125 × 100 px in the output\n250 × 200 px in the source"
+        );
     }
 }
