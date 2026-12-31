@@ -5,6 +5,12 @@ All notable changes to RPView will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.34.1] - 2026-12-31
+
+### Fixed
+- **Document Contrast’s Tilt Black-Point and Tilt White-Point start at −0.20 and −0.05.**  They started at 0.00 until Reset all was clicked, so Document Contrast looked different before and after a reset.
+- **The GPU Pipeline window says when an image is too large for the GPU to process at the current Resize.**  The output-size line used to vanish, and the Radius and Region Size tooltips still gave an output size.
+
 ## [0.34.0] - 2026-12-30
 
 ### Added

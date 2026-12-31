@@ -159,7 +159,7 @@ Tests end-to-end user scenarios:
 ⚠️ **UI Components** (GPUI-specific)
 - ImageViewer rendering
 - Help/Debug overlays
-- Filter controls UI
+- Filter controls UI (only its starting values and the GPU Pipeline panel’s values and texts are tested, not the drawing)
 - Animation indicators
 
 ⚠️ **Platform-Specific**
@@ -180,7 +180,8 @@ Tests end-to-end user scenarios:
 
 ```toml
 [dev-dependencies]
-tempfile = "3.8"  # Temporary directories for file system tests
+filetime = "0.2"  # Sets file times for the sorting tests
+gpui = { version = "0.2.2", features = ["test-support"] }  # Component tests
 ```
 
 ### Test Utilities
@@ -340,7 +341,7 @@ Tests are designed to run in CI/CD pipelines:
 
 ### UI Testing
 
-- [ ] GPUI component testing (if framework supports it)
+- [ ] More GPUI component tests (`#[gpui::test]`, as in `src/components/gpu_pipeline_controls.rs`)
 - [ ] Screenshot comparison tests
 - [ ] Accessibility testing
 

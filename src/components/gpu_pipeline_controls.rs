@@ -137,10 +137,12 @@ fn slider(
     precision: usize,
 ) -> Entity<Slider> {
     let s = cx.new(|cx| {
+        // The range comes first: `with_value` clamps to the range set so far,
+        // and the widget's own default starts at 0.
         Slider::new(cx)
-            .with_value(initial)
             .min(min)
             .max(max)
+            .with_value(initial)
             .step(step)
             .display_precision(precision)
     });
@@ -304,6 +306,46 @@ impl GpuPipelineControls {
         let max_dim = ctx.device.limits().max_texture_dimension_2d;
         let (out_w, out_h) = output_dimensions(w, h, factor);
         out_w > max_dim || out_h > max_dim || w > max_dim || h > max_dim
+    }
+
+    /// The factor the output is made at, or `None` when the pipeline refuses
+    /// to run because the image is too large for the GPU.
+    fn output_factor(&self) -> Option<f32> {
+        let factor = self.effective_resize_factor();
+        (!self.factor_exceeds_gpu_limits(factor)).then_some(factor)
+    }
+
+    /// The line under the Resize buttons, given [`Self::output_factor`].
+    fn output_line_text(&self, output_factor: Option<f32>) -> Option<String> {
+        let (w, h) = self.image_dimensions?;
+        Some(output_factor.map_or_else(
+            || NOT_APPLIED.to_string(),
+            |factor| output_summary(w, h, factor),
+        ))
+    }
+
+    /// Tooltips for Radius and Region Size, given [`Self::output_factor`].
+    fn size_tooltips(&self, output_factor: Option<f32>, cx: &App) -> (String, String) {
+        let Some(factor) = output_factor else {
+            return (NOT_APPLIED.to_string(), NOT_APPLIED.to_string());
+        };
+        let radius = radius_t_to_displayed(self.lc_radius.read(cx).value() as f32);
+        let region = radius_t_to_displayed(self.lc_doc_radius.read(cx).value() as f32);
+        let Some(dims) = self.image_dimensions else {
+            return (
+                radius_tooltip(radius, factor),
+                radius_tooltip(region, factor),
+            );
+        };
+        let mut radius_text = radius_tooltip(radius, factor);
+        // Radius also sets the regions of these two.
+        if self.lc_shadows.read(cx).value() > 0.0 || self.lc_highlights.read(cx).value() > 0.0 {
+            radius_text = format!(
+                "{radius_text}\n\nShadows and Highlights\n{}",
+                region_tooltip(radius, dims, factor)
+            );
+        }
+        (radius_text, region_tooltip(region, dims, factor))
     }
 
     // --- Preset support -----------------------------------------------------
@@ -625,6 +667,9 @@ fn size_readout(id: &'static str, size: f32, tooltip: String) -> impl IntoElemen
         .tooltip(move |_window, cx| cx.new(|_cx| Tooltip::new(tooltip.clone())).into())
 }
 
+/// Shown in place of an output size when the GPU cannot hold the image.
+const NOT_APPLIED: &str = "Not applied: too large for the GPU";
+
 /// Tooltip for a blur radius, which is applied exactly as set.
 fn radius_tooltip(radius: f32, factor: f32) -> String {
     format!(
@@ -826,7 +871,7 @@ impl Render for GpuPipelineControls {
         let sep = || div().h(px(1.0)).bg(rgba(0x44_44_44_FF));
 
         // --- Resize section ---
-        let effective_factor = self.effective_resize_factor();
+        let output_factor = self.output_factor();
         let resize_mode = self.resize_mode;
         let selected_factor = self.resize_factor;
         let label_for = |f: f32| match f {
@@ -897,23 +942,19 @@ impl Render for GpuPipelineControls {
                 }),
             ));
         }
-        let output_line = self
-            .image_dimensions
-            .filter(|_| !self.factor_exceeds_gpu_limits(effective_factor))
-            .map(|(w, h)| {
-                let text = output_summary(w, h, effective_factor);
-                let available = window.viewport_size().width - Spacing::lg() * 2.0;
-                div()
-                    .text_size(size_to_fit(
-                        &text,
-                        scaled_text_size(11.0, fs),
-                        available,
-                        window,
-                    ))
-                    .whitespace_nowrap()
-                    .text_color(rgb(0xAAAAAA))
-                    .child(text)
-            });
+        let output_line = self.output_line_text(output_factor).map(|text| {
+            let available = window.viewport_size().width - Spacing::lg() * 2.0;
+            div()
+                .text_size(size_to_fit(
+                    &text,
+                    scaled_text_size(11.0, fs),
+                    available,
+                    window,
+                ))
+                .whitespace_nowrap()
+                .text_color(rgb(0xAAAAAA))
+                .child(text)
+        });
         let resize_section = div()
             .flex()
             .flex_col()
@@ -1026,18 +1067,7 @@ impl Render for GpuPipelineControls {
         let lc_doc_adjust_xition = self.lc_doc_adjust_xition;
         let lc_doc_use_median = self.lc_doc_use_median;
 
-        let mut lc_radius_tooltip = radius_tooltip(lc_radius_displayed, effective_factor);
-        let mut lc_doc_radius_tooltip = radius_tooltip(lc_doc_radius_displayed, effective_factor);
-        if let Some(dims) = self.image_dimensions {
-            lc_doc_radius_tooltip = region_tooltip(lc_doc_radius_displayed, dims, effective_factor);
-            // Radius also sets the regions of these two.
-            if lc_shadows_v > 0.0 || lc_highlights_v > 0.0 {
-                lc_radius_tooltip = format!(
-                    "{lc_radius_tooltip}\n\nShadows and Highlights\n{}",
-                    region_tooltip(lc_radius_displayed, dims, effective_factor)
-                );
-            }
-        }
+        let (lc_radius_tooltip, lc_doc_radius_tooltip) = self.size_tooltips(output_factor, cx);
 
         let doc_body = div()
             .flex()
@@ -1407,7 +1437,191 @@ impl Render for GpuPipelineControls {
 #[cfg(test)]
 mod tests {
     // Not a glob, which would replace `test` with the attribute from GPUI.
-    use super::{radius_tooltip, region_tooltip};
+    use super::{
+        GpuPipelineControls, NOT_APPLIED, RESIZE_CHOICES, radius_displayed_to_t, radius_tooltip,
+        region_tooltip,
+    };
+    use crate::gpu::{ResizeMode, UnifiedParams};
+    use ccf_gpui_widgets::prelude::Slider;
+    use gpui::{AppContext, Entity, TestAppContext};
+
+    fn controls(cx: &mut TestAppContext) -> Entity<GpuPipelineControls> {
+        cx.new(|cx| GpuPipelineControls::new(1.0, cx))
+    }
+
+    fn set(slider: &Entity<Slider>, value: f64, cx: &mut TestAppContext) {
+        slider.update(cx, |s, cx| s.set_value(value, cx));
+    }
+
+    fn params(controls: &Entity<GpuPipelineControls>, cx: &mut TestAppContext) -> UnifiedParams {
+        controls.read_with(cx, |c, cx| c.get_params(cx))
+    }
+
+    /// Slider values are `f64`, and Radius snaps to a step.
+    fn assert_near(actual: f32, expected: f32, tolerance: f32) {
+        assert!(
+            (actual - expected).abs() <= tolerance,
+            "{actual} is not within {tolerance} of {expected}"
+        );
+    }
+
+    #[gpui::test]
+    fn sliders_start_where_reset_all_puts_them(cx: &mut TestAppContext) {
+        let controls = controls(cx);
+        let values = |cx: &mut TestAppContext| {
+            let preset = controls.read_with(cx, |c, cx| c.to_preset(cx));
+            serde_json::to_value(preset).unwrap()
+        };
+        let initial = values(cx);
+        controls.update(cx, |c, cx| c.reset_all(cx));
+        let reset = values(cx);
+
+        for (name, value) in reset.as_object().unwrap() {
+            match (initial[name].as_f64(), value.as_f64()) {
+                // Reset all snaps to the slider's step, at most 0.01.
+                (Some(initial), Some(reset)) => assert!(
+                    (initial - reset).abs() < 0.005,
+                    "{name} starts at {initial}, but Reset all sets {reset}"
+                ),
+                _ => assert_eq!(&initial[name], value, "{name}"),
+            }
+        }
+        assert_near(
+            reset["lc_doc_tilt_black"].as_f64().unwrap() as f32,
+            -0.20,
+            1e-5,
+        );
+        assert_near(
+            reset["lc_doc_tilt_white"].as_f64().unwrap() as f32,
+            -0.05,
+            1e-5,
+        );
+    }
+
+    #[gpui::test]
+    fn params_carry_source_pixels_at_every_resize(cx: &mut TestAppContext) {
+        let controls = controls(cx);
+        let (radius, region) = controls.update(cx, |c, _| {
+            c.lc_enabled = true;
+            c.lc_doc_enabled = true;
+            c.image_dimensions = Some((1000, 800));
+            (c.lc_radius.clone(), c.lc_doc_radius.clone())
+        });
+        set(&radius, radius_displayed_to_t(100.0).into(), cx);
+        set(&region, radius_displayed_to_t(300.0).into(), cx);
+
+        for factor in RESIZE_CHOICES {
+            controls.update(cx, |c, _| c.resize_factor = factor);
+            let params = params(&controls, cx);
+            let lc = params.lc.unwrap();
+            assert_near(params.resize_factor, factor, 0.0);
+            assert_near(lc.radius, 100.0, 1.0);
+            assert_near(lc.doc_radius, 300.0, 3.0);
+        }
+    }
+
+    #[gpui::test]
+    fn each_section_turns_on_only_its_own_effect(cx: &mut TestAppContext) {
+        let controls = controls(cx);
+        assert!(params(&controls, cx).is_identity());
+
+        let sliders = controls.read_with(cx, |c, _| {
+            [
+                (c.lc_strength.clone(), 1.1),
+                (c.lc_shadows.clone(), 0.2),
+                (c.lc_highlights.clone(), 0.3),
+            ]
+        });
+        for (slider, value) in &sliders {
+            set(slider, *value, cx);
+        }
+
+        controls.update(cx, |c, _| c.lc_enabled = true);
+        let lc = params(&controls, cx).lc.unwrap();
+        assert!(!lc.doc_enabled);
+        assert_near(lc.strength, 1.1, 1e-5);
+        assert_near(lc.shadows, 0.2, 1e-5);
+        assert_near(lc.highlights, 0.3, 1e-5);
+
+        controls.update(cx, |c, _| {
+            c.lc_enabled = false;
+            c.lc_doc_enabled = true;
+        });
+        let lc = params(&controls, cx).lc.unwrap();
+        assert!(lc.doc_enabled);
+        assert_eq!((lc.strength, lc.shadows, lc.highlights), (0.0, 0.0, 0.0));
+
+        controls.update(cx, |c, _| {
+            c.lc_doc_enabled = false;
+            c.hue_enabled = true;
+        });
+        let hue = controls.read_with(cx, |c, _| c.hue_value.clone());
+        set(&hue, 0.75, cx);
+        let params = params(&controls, cx);
+        assert!(params.lc.is_none());
+        assert_near(params.hue.unwrap().hue, 0.25, 1e-5);
+    }
+
+    #[gpui::test]
+    fn radius_tooltip_adds_regions_only_when_they_are_used(cx: &mut TestAppContext) {
+        let controls = controls(cx);
+        let (shadows, highlights) = controls.update(cx, |c, _| {
+            c.image_dimensions = Some((1000, 800));
+            (c.lc_shadows.clone(), c.lc_highlights.clone())
+        });
+        let radius_text = |cx: &mut TestAppContext| {
+            let (radius, region) = controls.read_with(cx, |c, cx| c.size_tooltips(Some(2.0), cx));
+            assert!(region.starts_with("Actual regions:"), "{region}");
+            assert!(radius.starts_with("120 px in the output"), "{radius}");
+            radius
+        };
+
+        assert!(!radius_text(cx).contains("Actual regions:"));
+        set(&shadows, 0.5, cx);
+        assert!(radius_text(cx).contains("Actual regions:"));
+        set(&shadows, 0.0, cx);
+        set(&highlights, 0.5, cx);
+        assert!(radius_text(cx).contains("Actual regions:"));
+    }
+
+    #[gpui::test]
+    fn panel_says_so_when_nothing_is_applied(cx: &mut TestAppContext) {
+        let controls = controls(cx);
+        controls.update(cx, |c, _| c.image_dimensions = Some((1000, 800)));
+        controls.read_with(cx, |c, cx| {
+            assert_eq!(
+                c.size_tooltips(None, cx),
+                (NOT_APPLIED.into(), NOT_APPLIED.into())
+            );
+            assert_eq!(c.output_line_text(None).as_deref(), Some(NOT_APPLIED));
+            assert_eq!(
+                c.output_line_text(Some(2.0)).as_deref(),
+                Some("→ 2000 × 1600 px (3.2 MP, 2.00×)")
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn an_image_over_the_gpu_limit_has_no_output_factor(cx: &mut TestAppContext) {
+        let Some(ctx) = crate::gpu::device::get_context() else {
+            eprintln!("[skip] no GPU adapter available");
+            return;
+        };
+        let max = ctx.device.limits().max_texture_dimension_2d;
+        let controls = controls(cx);
+        let output_factor = |factor, width, cx: &mut TestAppContext| {
+            controls.update(cx, |c, _| {
+                c.resize_mode = ResizeMode::Factor;
+                c.resize_factor = factor;
+                c.image_dimensions = Some((width, 100));
+                c.output_factor()
+            })
+        };
+        assert_eq!(output_factor(2.0, max / 2, cx), Some(2.0));
+        assert_eq!(output_factor(4.0, max / 2, cx), None);
+        // The source must fit too, however small the output.
+        assert_eq!(output_factor(0.25, max + 1, cx), None);
+    }
 
     #[test]
     fn radius_tooltip_scales_with_the_resize() {

@@ -28,9 +28,9 @@ impl FilterControls {
         // Create brightness slider (-100 to +100, current value)
         let brightness_slider = cx.new(|cx| {
             Slider::new(cx)
-                .with_value(filters.brightness as f64)
                 .min(-100.0)
                 .max(100.0)
+                .with_value(filters.brightness as f64) // after the range, which it clamps to
                 .step(1.0)
                 .display_precision(0)
         });
@@ -49,9 +49,9 @@ impl FilterControls {
         // Create contrast slider (-100 to +100, current value)
         let contrast_slider = cx.new(|cx| {
             Slider::new(cx)
-                .with_value(filters.contrast as f64)
                 .min(-100.0)
                 .max(100.0)
+                .with_value(filters.contrast as f64) // after the range, which it clamps to
                 .step(1.0)
                 .display_precision(0)
         });
@@ -247,5 +247,24 @@ impl Render for FilterControls {
                             ),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Not a glob, which would replace `test` with the attribute from GPUI.
+    use super::{FilterControls, FilterSettings};
+    use gpui::{AppContext, TestAppContext};
+
+    #[gpui::test]
+    fn sliders_start_at_the_given_filters(cx: &mut TestAppContext) {
+        let filters = FilterSettings {
+            brightness: -40.0,
+            contrast: -25.0,
+            gamma: 2.0,
+        };
+        let controls = cx.new(|cx| FilterControls::new(filters, 1.0, cx));
+        let read = controls.read_with(cx, |c, cx| c.get_filters(cx));
+        assert_eq!(read, filters);
     }
 }

@@ -9,6 +9,8 @@
 
 Every gpu_presets test creates real files like `__rpview_test_gpu_preset_roundtrip.json` in the user’s actual config directory.  On a failing assertion the file stays behind forever, and `list_preset_names` in the _running app_ will show the test preset in the dropdown.  Tests also assume the config dir is writable (fails in sandboxed CI).
 
+The component tests in `src/components/gpu_pipeline_controls.rs` share this in a milder form: building the panel lists the presets, which reads the real preset folder and creates the settings folder when it is missing.  They write no preset.
+
 ## Reproduction
 
 `cargo test -p rpview gpu_presets` then `ls ~/Library/Application\ Support/rpview/gpu-presets/` during the run — test files appear in the live directory.  Break an assertion → the file persists.
