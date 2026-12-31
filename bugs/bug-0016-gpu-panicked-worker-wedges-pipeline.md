@@ -47,7 +47,7 @@ match job.handle.try_recv() {
 }
 ```
 
-(Together with the error-visibility bug — `gpu-errors-silent-in-release` — the eprintln should ideally be a toast.)
+(`fail_gpu_pipeline` shows a toast and the unprocessed image; use it here in place of the `eprintln`.)
 
 ## Why This Fix
 

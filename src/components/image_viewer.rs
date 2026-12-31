@@ -36,8 +36,9 @@ pub(crate) struct SavedSlot {
 
 /// Payload an async render worker (the GPU pipeline) sends back on completion:
 /// the rendered image plus its pixel dimensions (which may differ from the
-/// source's when the user picked a non-1× resize factor). `None` on failure.
-pub(crate) type RenderResult = Option<(Arc<gpui::RenderImage>, (u32, u32))>;
+/// source's when the user picked a non-1× resize factor), or what went wrong.
+pub(crate) type RenderResult = Result<RenderOutput, String>;
+pub(crate) type RenderOutput = (Arc<gpui::RenderImage>, (u32, u32));
 
 /// Convert an RGBA image to a BGRA-ordered `RenderImage` suitable for GPUI.
 fn rgba_to_bgra_render_image(rgba: &image::RgbaImage) -> Arc<gpui::RenderImage> {
@@ -399,7 +400,7 @@ pub struct LoadedImage {
     /// (or the cache was just invalidated by a parameter change).  Empty
     /// vec for static images.  Revisiting an already-processed frame during
     /// looped playback is a cache hit and avoids the ~30–80 ms pipeline run.
-    pub gpu_frame_renders: Vec<RenderResult>,
+    pub gpu_frame_renders: Vec<Option<RenderOutput>>,
 
     // --- Animation ---
     /// Animation data (if this is an animated image)
@@ -488,6 +489,9 @@ pub struct ImageViewer {
     /// once the current job finishes, so latest-queued wins on slider spam
     /// without piling up worker threads.
     pub(crate) pending_gpu_params: Option<crate::gpu::UnifiedParams>,
+    /// Why the last GPU run failed, until the app takes it to show the user.
+    /// Dropped if the image or the settings change first.
+    pub(crate) gpu_error: Option<String>,
 
     // --- Saved snapshots ---
     /// User-saved image snapshots: indices 0..6 correspond to keys 3..9.
@@ -555,6 +559,7 @@ impl ImageViewer {
             gpu_pipeline_enabled: true,
             gpu_job: None,
             pending_gpu_params: None,
+            gpu_error: None,
             saved_slots: Default::default(),
             active_slot: None,
             svg_reraster_path: None,
@@ -1052,6 +1057,7 @@ impl ImageViewer {
         self.error_message = None;
         self.error_path = None;
         self.no_images_path = None;
+        self.gpu_error = None;
 
         // Clear SVG re-raster state from previous image
         self.clear_svg_reraster_state();
@@ -1273,6 +1279,8 @@ impl ImageViewer {
     /// On `params.is_identity()` (no stages enabled or every enabled stage
     /// at default), clears the cached GPU output and returns.
     pub fn update_gpu_pipeline(&mut self, params: crate::gpu::UnifiedParams) {
+        self.gpu_error = None;
+
         // The GPU pipeline doesn't make sense for SVGs (rasterized at a
         // fixed scale and the source isn't a flat RGBA buffer).
         if let Some(ref loaded) = self.current_image
@@ -1382,8 +1390,8 @@ impl ImageViewer {
                 Ok(img) => {
                     loaded.decoded_rgba8 = Some(Arc::new(img.to_rgba8()));
                 }
-                Err(_e) => {
-                    debug_eprintln!("[GPU] Source decode failed: {}", _e);
+                Err(e) => {
+                    self.fail_gpu_pipeline(format!("could not read the image: {e}"));
                     return;
                 }
             }
@@ -1445,25 +1453,16 @@ impl ImageViewer {
                                 let render = Arc::new(gpui::RenderImage::new(
                                     smallvec::SmallVec::from_elem(frame, 1),
                                 ));
-                                Some((render, (out_w, out_h)))
+                                Ok((render, (out_w, out_h)))
                             }
-                            None => {
-                                debug_eprintln!(
-                                    "[GPU] BGRA buffer size mismatch (out {}x{} expected {} bytes)",
-                                    out_w,
-                                    out_h,
-                                    (out_w * out_h * 4) as usize,
-                                );
-                                None
-                            }
+                            None => Err(format!(
+                                "the result is not the size of a {out_w}×{out_h} px image"
+                            )),
                         }
                     }
-                    Err(_e) => {
-                        debug_eprintln!("[GPU] pipeline error: {_e}");
-                        None
-                    }
+                    Err(e) => Err(e.to_string()),
                 };
-            debug_eprintln!("[GPU_THREAD] done, produced={}", result.is_some());
+            debug_eprintln!("[GPU_THREAD] done, produced={}", result.is_ok());
             let _ = tx.send(result);
         });
     }
@@ -1475,7 +1474,8 @@ impl ImageViewer {
 
     /// Drain a completed GPU pipeline result, install it on the current
     /// image, and kick off any queued follow-on request.  Returns `true`
-    /// when a result was installed (caller should `cx.notify()`).
+    /// when a result was installed or the run failed (caller should
+    /// `cx.notify()`).
     pub fn check_gpu_processing(&mut self) -> bool {
         let Some(job) = self.gpu_job.as_ref() else {
             return false;
@@ -1494,34 +1494,48 @@ impl ImageViewer {
             .cancel
             .load(std::sync::atomic::Ordering::Relaxed);
 
-        let installed = if !cancelled && let Some((render, size)) = result {
-            self.with_size_aware_change(|s| {
-                if let Some(loaded) = s.current_image.as_mut() {
-                    loaded.gpu_pipeline_render = Some(render.clone());
-                    loaded.gpu_pipeline_render_size = Some(size);
-                    loaded.cached_gpu_pipeline_params = Some(completed_job.params);
-                    loaded.cached_gpu_pipeline_frame_idx = completed_job.frame_idx;
-                    if let Some(idx) = completed_job.frame_idx
-                        && idx < loaded.gpu_frame_renders.len()
-                    {
-                        loaded.gpu_frame_renders[idx] = Some((render, size));
+        let changed = match result {
+            _ if cancelled => false,
+            // The image was closed during the run.
+            Err(_) if self.current_image.is_none() => false,
+            Err(error) => {
+                self.fail_gpu_pipeline(error);
+                true
+            }
+            Ok((render, size)) => {
+                self.with_size_aware_change(|s| {
+                    if let Some(loaded) = s.current_image.as_mut() {
+                        loaded.gpu_pipeline_render = Some(render.clone());
+                        loaded.gpu_pipeline_render_size = Some(size);
+                        loaded.cached_gpu_pipeline_params = Some(completed_job.params);
+                        loaded.cached_gpu_pipeline_frame_idx = completed_job.frame_idx;
+                        if let Some(idx) = completed_job.frame_idx
+                            && idx < loaded.gpu_frame_renders.len()
+                        {
+                            loaded.gpu_frame_renders[idx] = Some((render, size));
+                        }
                     }
-                }
-            });
-            true
-        } else {
-            false
+                });
+                true
+            }
         };
 
         if let Some(pending) = self.pending_gpu_params.take() {
             self.update_gpu_pipeline(pending);
         }
-        installed
+        changed
     }
 
-    /// Drop any cached GPU pipeline output.  Called on navigation, reset,
-    /// and when every stage is disabled.
+    /// Show the unprocessed image, because an earlier output does not match
+    /// the current settings, and keep `error` for the app to report.
+    fn fail_gpu_pipeline(&mut self, error: String) {
+        self.with_size_aware_change(Self::reset_gpu_pipeline);
+        self.gpu_error = Some(error);
+    }
+
+    /// Drop any cached GPU pipeline output.  Called on reset and failure.
     pub fn reset_gpu_pipeline(&mut self) {
+        self.gpu_error = None;
         if let Some(loaded) = self.current_image.as_mut() {
             loaded.gpu_pipeline_render = None;
             loaded.gpu_pipeline_render_size = None;
@@ -2077,6 +2091,7 @@ impl ImageViewer {
         self.error_message = None;
         self.error_path = None;
         self.no_images_path = None;
+        self.gpu_error = None;
     }
 
     /// Cache a specific animation frame to disk if not already cached
@@ -2599,9 +2614,133 @@ impl Render for ImageViewer {
 #[cfg(test)]
 mod tests {
     // Not `use super::*`: that would bring in `gpui::test`, which shadows `#[test]`.
-    use super::{decode_to_render_image, file_image_source};
-    use gpui::ImageSource;
+    use super::{
+        GpuJob, ImageViewer, RenderOutput, RenderResult, decode_to_render_image, file_image_source,
+    };
+    use crate::gpu::{UnifiedParams, VibranceParams};
+    use gpui::{ImageSource, TestAppContext};
     use std::path::Path;
+    use std::sync::{Arc, atomic::AtomicBool, mpsc};
+
+    /// A viewer showing a 2 × 1 image, last processed at 2×, whose next GPU
+    /// run has ended with `result`.
+    fn viewer_after_gpu_run(
+        path: &Path,
+        result: RenderResult,
+        cancelled: bool,
+        cx: &mut TestAppContext,
+    ) -> ImageViewer {
+        image::RgbImage::new(2, 1).save(path).unwrap();
+        let mut viewer = ImageViewer::new(cx.update(|cx| cx.focus_handle()));
+        viewer.load_image(path.to_path_buf());
+        let loaded = viewer.current_image.as_mut().unwrap();
+        let (render, size) = render_output(4, 2);
+        loaded.gpu_pipeline_render = Some(render);
+        loaded.gpu_pipeline_render_size = Some(size);
+
+        let (tx, rx) = mpsc::channel();
+        tx.send(result).unwrap();
+        viewer.gpu_job = Some(GpuJob {
+            handle: rx,
+            cancel: Arc::new(AtomicBool::new(cancelled)),
+            params: UnifiedParams::default(),
+            frame_idx: None,
+        });
+        viewer
+    }
+
+    fn render_output(w: u32, h: u32) -> RenderOutput {
+        let frame = image::Frame::new(image::RgbaImage::new(w, h));
+        let render = gpui::RenderImage::new(smallvec::SmallVec::from_elem(frame, 1));
+        (Arc::new(render), (w, h))
+    }
+
+    #[gpui::test]
+    fn a_failed_gpu_run_shows_the_source_and_keeps_the_error(cx: &mut TestAppContext) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("a.png");
+        let mut viewer = viewer_after_gpu_run(&path, Err("no luck".into()), false, cx);
+        assert_eq!(viewer.display_dimensions(), Some((4, 2)));
+
+        assert!(viewer.check_gpu_processing());
+
+        assert_eq!(viewer.display_dimensions(), Some((2, 1)));
+        assert_eq!(viewer.gpu_error.as_deref(), Some("no luck"));
+    }
+
+    #[gpui::test]
+    fn a_gpu_error_is_dropped_when_the_image_or_settings_change(cx: &mut TestAppContext) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("a.png");
+        let changes: [fn(&mut ImageViewer); 4] = [
+            |v| v.update_gpu_pipeline(UnifiedParams::default()),
+            |v| v.reset_gpu_pipeline(),
+            |v| v.load_image_async("b.png".into(), None, false),
+            |v| v.clear(),
+        ];
+        for change in changes {
+            let mut viewer = viewer_after_gpu_run(&path, Err("no luck".into()), false, cx);
+            assert!(viewer.check_gpu_processing());
+            change(&mut viewer);
+            assert_eq!(viewer.gpu_error, None);
+        }
+    }
+
+    #[gpui::test]
+    fn a_cancelled_gpu_run_reports_no_error(cx: &mut TestAppContext) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("a.png");
+        let mut viewer = viewer_after_gpu_run(&path, Err("no luck".into()), true, cx);
+
+        assert!(!viewer.check_gpu_processing());
+
+        assert_eq!(viewer.display_dimensions(), Some((4, 2)));
+        assert_eq!(viewer.gpu_error, None);
+    }
+
+    #[gpui::test]
+    fn a_failed_gpu_run_of_a_closed_image_reports_no_error(cx: &mut TestAppContext) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("a.png");
+        let mut viewer = viewer_after_gpu_run(&path, Err("no luck".into()), false, cx);
+        viewer.clear();
+
+        assert!(!viewer.check_gpu_processing());
+
+        assert_eq!(viewer.gpu_error, None);
+    }
+
+    #[gpui::test]
+    fn a_good_gpu_run_is_shown(cx: &mut TestAppContext) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("a.png");
+        let mut viewer = viewer_after_gpu_run(&path, Ok(render_output(8, 4)), false, cx);
+
+        assert!(viewer.check_gpu_processing());
+
+        assert_eq!(viewer.display_dimensions(), Some((8, 4)));
+        assert_eq!(viewer.gpu_error, None);
+    }
+
+    #[gpui::test]
+    fn an_unreadable_source_is_a_gpu_error(cx: &mut TestAppContext) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("a.png");
+        let mut viewer = viewer_after_gpu_run(&path, Err(String::new()), true, cx);
+        viewer.gpu_job = None;
+        std::fs::remove_file(&path).unwrap();
+
+        viewer.update_gpu_pipeline(UnifiedParams {
+            vibrance: Some(VibranceParams {
+                amount: 0.5,
+                saturation: 0.0,
+            }),
+            ..Default::default()
+        });
+
+        assert!(viewer.gpu_error.is_some());
+        assert_eq!(viewer.display_dimensions(), Some((2, 1)));
+    }
 
     #[test]
     fn decode_to_render_image_gives_tga_pixels_in_bgra_order() {

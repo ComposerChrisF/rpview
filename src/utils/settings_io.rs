@@ -22,6 +22,17 @@ use std::time::{Duration, Instant};
 /// indistinguishable to the user but kind to the disk.
 const DEBOUNCE_INTERVAL: Duration = Duration::from_millis(250);
 
+#[cfg(not(test))]
+use dirs::config_dir;
+
+/// Tests get a temporary config directory, one per thread and so one per
+/// test, so that no test can touch the user's.
+#[cfg(test)]
+fn config_dir() -> Option<PathBuf> {
+    thread_local!(static DIR: tempfile::TempDir = tempfile::tempdir().unwrap());
+    Some(DIR.with(|dir| dir.path().to_path_buf()))
+}
+
 /// Get the path to the settings file
 ///
 /// Platform locations:
@@ -33,7 +44,7 @@ const DEBOUNCE_INTERVAL: Duration = Duration::from_millis(250);
 /// or ./rpview_settings.json as a last resort.
 pub fn get_settings_path() -> PathBuf {
     // Try platform config directory first
-    let config_dir = if let Some(config) = dirs::config_dir() {
+    let config_dir = if let Some(config) = config_dir() {
         config.join("rpview")
     } else if let Some(home) = dirs::home_dir() {
         // Fallback to home directory
@@ -199,6 +210,12 @@ mod tests {
         let path = get_settings_path();
         assert!(path.to_string_lossy().contains("rpview"));
         assert!(path.to_string_lossy().ends_with("settings.json"));
+    }
+
+    #[test]
+    fn tests_never_use_the_real_config_directory() {
+        let real = dirs::config_dir().unwrap();
+        assert!(!get_settings_path().starts_with(real));
     }
 
     #[test]

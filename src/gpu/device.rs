@@ -16,12 +16,21 @@ pub enum GpuError {
     BufferMap(String),
     #[error("device poll failed: {0}")]
     DevicePoll(String),
-    /// Requested output dimensions exceed the device's max texture
+    /// The source or the requested output exceeds the device's max texture
     /// dimension.  Surfaced as `Err` from `process_pipeline` so the worker
     /// can fall back gracefully — much better than letting wgpu's
     /// `create_texture` panic deep inside the rayon thread.
-    #[error("output {width}×{height} exceeds GPU max texture dimension {max}")]
-    OutputTooLarge { width: u32, height: u32, max: u32 },
+    #[error(
+        "too large: {width} × {height} px, {out_width} × {out_height} px after Resize \
+         (GPU limit {max} px)"
+    )]
+    TooLarge {
+        width: u32,
+        height: u32,
+        out_width: u32,
+        out_height: u32,
+        max: u32,
+    },
 }
 
 pub struct GpuContext {

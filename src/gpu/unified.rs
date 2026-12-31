@@ -675,13 +675,15 @@ pub fn process_pipeline(
     // ceiling.  Without this, `create_texture` panics on validation failure
     // deep inside the rayon worker (e.g. 4× upscale of a multi-MP image
     // pushes past 16384 even on Apple-M-series headroom).  Surfaces as
-    // `Err` so the worker logs and skips the install — no crash.
+    // `Err` so the app reports it and shows the source — no crash.
     let max_dim = ctx.device.limits().max_texture_dimension_2d;
     let largest = width.max(height).max(out_w).max(out_h);
     if largest > max_dim {
-        return Err(GpuError::OutputTooLarge {
-            width: out_w,
-            height: out_h,
+        return Err(GpuError::TooLarge {
+            width,
+            height,
+            out_width: out_w,
+            out_height: out_h,
             max: max_dim,
         });
     }

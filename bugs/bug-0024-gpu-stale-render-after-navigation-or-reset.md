@@ -13,6 +13,8 @@ The GPU worker’s result is installed by `check_gpu_processing` into `self.curr
 2. **Navigating to an SVG:** `update_gpu_pipeline` returns at the SVG guard _before_ the busy-cancel, so even with the pipeline enabled the stale A-job survives and installs onto the SVG’s `LoadedImage`.
 3. **Reset:** `reset_gpu_pipeline` clears the cached renders but not the worker; with all sliders already at defaults, `reset_all` emits only `ResetRequested` (sliders that don’t change emit no `Change`), so nothing cancels — the “reset-away” render completes and reappears seconds after the user reset it.
 
+A job that _fails_ after the image has changed shows its error message over the new image, without naming the old one.
+
 ## Reproduction
 
 Manual (variant 1): open large image A → `Shift+Cmd+G`, enable an expensive stage (LC, big radius, 1×) → press `1` → drag any slider (a worker still spawns; `main.rs:334-336` calls `update_gpu_pipeline` unconditionally) → immediately `→` to image B → wait 1 s → press `2` → B displays A’s processed pixels.

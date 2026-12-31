@@ -290,10 +290,10 @@ impl GpuPipelineControls {
 
     /// `true` when picking `factor` for the current image would produce
     /// dimensions that exceed the GPU's `max_texture_dimension_2d`.  The
-    /// `process_pipeline` guard already turns this into a graceful no-op
+    /// `process_pipeline` guard already turns this into a reported error
     /// rather than a crash, but the UI also gates the offending buttons
-    /// so the user gets clear "this won't work" feedback instead of a
-    /// silent click.  Returns `false` (button enabled) when image
+    /// so the user gets clear "this won't work" feedback before the
+    /// click.  Returns `false` (button enabled) when image
     /// dimensions or the GPU context aren't yet available — the worker's
     /// guard remains the safety net.
     pub fn factor_exceeds_gpu_limits(&self, factor: f32) -> bool {

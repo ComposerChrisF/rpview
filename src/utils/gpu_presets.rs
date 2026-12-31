@@ -192,7 +192,7 @@ mod tests {
     use super::*;
     use crate::gpu::ResizeTarget;
 
-    /// Unique test preset prefix to avoid collisions with user data.
+    /// Prefix of the presets these tests save.
     const TEST_PREFIX: &str = "__rpview_test_gpu_preset_";
 
     fn test_name(suffix: &str) -> String {

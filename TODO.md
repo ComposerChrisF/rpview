@@ -59,7 +59,7 @@ Platform and input correctness:
 
 ### Phase D — Medium code fixes (grouped by subsystem)
 
-GPU pipeline: `bug-0018` (playback starves frame cache), `bug-0016` (panicked worker wedges pipeline), `bug-0013` (errors silent in release + misleading size in the error).
+GPU pipeline: `bug-0018` (playback starves frame cache), `bug-0016` (panicked worker wedges pipeline).
 Zoom/pan: `bug-0060` (Z-drag bypasses pan constraints), `bug-0026` (incremental zoom not anchored).
 Animation: `bug-0028` (manual frame step hits uncached frames), `bug-0061` (zero-delay GIFs play at refresh rate), `bug-0001` (frame cache non-atomic writes).
 SVG: `bug-0056` (re-raster ignores Retina scale factor), `bug-0057` (temp PNG leak).
@@ -69,7 +69,7 @@ Loading: `bug-0064` (an image whose header reads but whose pixels do not decode 
 
 ### Phase E — Low-severity fixes and cleanups
 
-`bug-0002` (animation load errors swallowed), `bug-0003` (`--help` names wrong settings key — one-word fix), `bug-0005` (debug overlay “File Size” mislabel), `bug-0007` (delete-last-image blank window), `bug-0008` (drop errors silent), `bug-0011` (window bounds restored offscreen), `bug-0014` (Lanczos straight-alpha fringing), `bug-0019`–`bug-0021`, `bug-0023` (GPU presets: delete gate, stale dropdown, name collisions, test pollution), `bug-0025` (help overlay stale LC / missing shortcuts), `bug-0037` (settings applied only after restart), `bug-0054` (grouped stale comments), plus the Phase-A decision outcomes (`bug-0004`, `bug-0006`, `bug-0010`, `bug-0031`, `bug-0033`, `bug-0034`, `bug-0045`, `bug-0049`).
+`bug-0002` (animation load errors swallowed), `bug-0003` (`--help` names wrong settings key — one-word fix), `bug-0005` (debug overlay “File Size” mislabel), `bug-0007` (delete-last-image blank window), `bug-0008` (drop errors silent), `bug-0011` (window bounds restored offscreen), `bug-0014` (Lanczos straight-alpha fringing), `bug-0019`–`bug-0021` (GPU presets: delete gate, stale dropdown, name collisions), `bug-0025` (help overlay stale LC / missing shortcuts), `bug-0037` (settings applied only after restart), `bug-0054` (grouped stale comments), `bug-0065` (filters silent when the file can no longer be read), plus the Phase-A decision outcomes (`bug-0004`, `bug-0006`, `bug-0010`, `bug-0031`, `bug-0033`, `bug-0034`, `bug-0045`, `bug-0049`).
 
 ### Phase F — Documentation rewrites (LAST — must describe post-fix behavior)
 

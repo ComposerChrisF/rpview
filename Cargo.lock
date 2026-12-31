@@ -4881,7 +4881,7 @@ dependencies = [
 
 [[package]]
 name = "rpview"
-version = "0.34.1"
+version = "0.34.2"
 dependencies = [
  "block2",
  "bytemuck",

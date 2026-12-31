@@ -103,6 +103,21 @@ impl Render for App {
         if self.viewer.check_gpu_processing() {
             cx.notify();
         }
+        // Not while another toast is up: it may be confirming a deletion.
+        if self.toast.is_none()
+            && let Some(error) = self.viewer.gpu_error.take()
+        {
+            eprintln!("GPU processing failed: {error}");
+            self.toast = Some(ToastState {
+                message: "GPU processing failed".into(),
+                detail: Some(error),
+                is_error: true,
+                created_at: Instant::now(),
+            });
+            // Starts the frames that dismiss it; `notify` does nothing here,
+            // while the window is being drawn.
+            window.request_animation_frame();
+        }
         if self.viewer.is_processing_gpu() {
             window.request_animation_frame();
         }
@@ -897,5 +912,70 @@ impl Render for App {
             .on_action(cx.listener(|this, _: &ConfirmDelete, window, cx| {
                 this.handle_confirm_delete(window, cx);
             }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Not a glob, which would replace `test` with the attribute from GPUI.
+    use crate::components::ImageViewer;
+    use crate::state::{AppSettings, AppState};
+    use crate::{App, ToastState, build_app};
+    use gpui::{TestAppContext, WindowHandle};
+    use std::time::{Duration, Instant};
+
+    fn open_window(cx: &mut TestAppContext) -> WindowHandle<App> {
+        cx.add_window(|window, cx| {
+            let focus_handle = cx.focus_handle();
+            build_app(
+                AppState::new(Vec::new()),
+                ImageViewer::new(focus_handle.clone()),
+                focus_handle,
+                AppSettings::default(),
+                window,
+                cx,
+            )
+        })
+    }
+
+    /// Draws the window after `change`, then gives the toast it shows.
+    fn toast_after(
+        window: WindowHandle<App>,
+        cx: &mut TestAppContext,
+        change: impl FnOnce(&mut App),
+    ) -> Option<ToastState> {
+        window
+            .update(cx, |app, _window, cx| {
+                change(app);
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window.read_with(cx, |app, _| app.toast.clone()).unwrap()
+    }
+
+    #[gpui::test]
+    fn a_gpu_error_is_shown_once_no_other_toast_is(cx: &mut TestAppContext) {
+        let window = open_window(cx);
+        let deleted = |created_at| ToastState {
+            message: "Moved to Trash: a.png".into(),
+            detail: None,
+            is_error: false,
+            created_at,
+        };
+
+        let toast = toast_after(window, cx, |app| {
+            app.toast = Some(deleted(Instant::now()));
+            app.viewer.gpu_error = Some("no luck".into());
+        });
+        assert_eq!(toast.unwrap().message, "Moved to Trash: a.png");
+
+        let toast = toast_after(window, cx, |app| {
+            app.toast = Some(deleted(Instant::now() - Duration::from_secs(3)));
+        })
+        .unwrap();
+        assert_eq!(toast.message, "GPU processing failed");
+        assert_eq!(toast.detail.as_deref(), Some("no luck"));
+        assert!(toast.is_error);
     }
 }

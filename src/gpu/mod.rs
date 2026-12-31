@@ -241,6 +241,30 @@ mod tests {
         assert_eq!(out.len(), (w * h * 4) as usize);
     }
 
+    /// The source alone can be over the limit, so the error names both sizes.
+    #[test]
+    fn too_large_error_names_the_source_and_output_sizes() {
+        let Some(ctx) = get_context() else {
+            eprintln!("[skip] no GPU adapter available");
+            return;
+        };
+        let max = ctx.device.limits().max_texture_dimension_2d;
+        let width = max + 4;
+        let params = UnifiedParams {
+            resize_factor: 0.25,
+            ..Default::default()
+        };
+        let rgba = vec![0; (width * 4 * 4) as usize];
+        let error = process_pipeline(&rgba, width, 4, &params).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "too large: {width} × 4 px, {} × 1 px after Resize (GPU limit {max} px)",
+                width / 4
+            )
+        );
+    }
+
     /// Equalize at amount=0 is a luminance no-op — the histogram pass still
     /// runs (so the encoder split is exercised) but the apply pass blends
     /// 100% of the original L back in.  Round-trip should match input
