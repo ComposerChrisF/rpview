@@ -26,7 +26,7 @@ fast.  RPView fills the gap:
 
 ## Supported Formats
 
-PNG, JPEG, BMP, GIF (animated), TIFF, ICO, WebP (animated), SVG, TGA
+PNG, JPEG, BMP, GIF (animated), TIFF, ICO, WebP (animated), SVG, TGA, and on macOS HEIC/HEIF
 
 ## Installation
 
@@ -309,7 +309,8 @@ maximum image dimension limit.
 sensitivity, spacebar pan acceleration.
 
 **File Operations** — Default save directory, default save format (PNG, JPEG,
-BMP, TIFF, WebP, or same-as-original), external viewer and editor commands.
+BMP, TIFF, WebP, or same-as-original, which is PNG for a HEIC), external viewer
+and editor commands.
 
 **Appearance** — Dark and light background colors, overlay transparency, font
 size scale, window title format (with `{filename}`, `{index}`, `{total}`,

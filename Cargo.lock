@@ -3900,6 +3900,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-image-io"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32b0446e98cf4a784cc7a0177715ff317eeaa8463841c616cfc78aa4f953c4ea"
+dependencies = [
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+]
+
+[[package]]
 name = "objc2-io-surface"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4881,7 +4891,7 @@ dependencies = [
 
 [[package]]
 name = "rpview"
-version = "0.34.2"
+version = "0.35.0"
 dependencies = [
  "block2",
  "bytemuck",
@@ -4893,7 +4903,10 @@ dependencies = [
  "image",
  "objc2",
  "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
  "objc2-foundation",
+ "objc2-image-io",
  "pollster 0.4.0",
  "raw-window-handle",
  "rayon",

@@ -137,7 +137,7 @@ RPView can be set as the default handler for image files:
 
 File associations are configured in `packaging/macos/Info.plist`:
 
-- PNG, JPEG, GIF, BMP, TIFF, ICO, WEBP, SVG, TGA support
+- PNG, JPEG, GIF, BMP, TIFF, ICO, WEBP, SVG, TGA, HEIC/HEIF support
 - “Open With” menu integration
 - Drag & drop files onto app icon in Dock
 
@@ -339,10 +339,12 @@ RPView follows platform conventions by detecting when all windows are closed and
 
 ### Image Format Support
 
-All platforms support the same image formats:
+All platforms support these image formats:
 - PNG, JPEG, GIF (animated), BMP, TIFF, ICO, WEBP (animated), SVG, TGA
 
 Format support is provided by the Rust `image` crate, and by `resvg` for SVG; both are platform-independent.
+
+macOS also opens HEIC/HEIF (`.heic`, `.heif`, `.hif`), decoded by the operating system through ImageIO (`src/utils/heic.rs`).  Windows and Linux do not: rpview ships no HEVC decoder of its own.
 
 ## Performance Characteristics
 

@@ -656,10 +656,7 @@ impl App {
         let save_ext = if any_processing {
             use crate::state::settings::SaveFormat;
             match self.settings.file_operations.default_save_format {
-                SaveFormat::SameAsLoaded => current_path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .unwrap_or("png"),
+                SaveFormat::SameAsLoaded => same_format_extension(&current_path),
                 SaveFormat::Png => "png",
                 SaveFormat::Jpeg => "jpg",
                 SaveFormat::Bmp => "bmp",
@@ -679,6 +676,8 @@ impl App {
         } else {
             format!("{}.{}", original_stem, save_ext)
         };
+
+        let heic_copy = !any_processing && crate::utils::file_scanner::is_heic(&current_path);
 
         // Resolve directory: arg → settings default → original parent.
         let directory: Option<PathBuf> = default_dir
@@ -742,6 +741,10 @@ impl App {
                 .add_filter("TGA", &["tga"])
                 .set_file_name(&suggested_name)
                 .set_title("Save Image");
+            // Only for a copy: rpview cannot write HEIC.
+            if heic_copy {
+                dialog = dialog.add_filter("HEIC", crate::utils::file_scanner::HEIC_EXTENSIONS);
+            }
             if let Some(dir) = directory {
                 dialog = dialog.set_directory(dir);
             }
@@ -784,6 +787,15 @@ impl App {
         })
         .detach();
     }
+}
+
+/// The extension under which to save a processed copy of `path` in the format
+/// it was loaded from.  PNG for a HEIC, which rpview cannot write.
+fn same_format_extension(path: &std::path::Path) -> &str {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .filter(|_| !crate::utils::file_scanner::is_heic(path))
+        .unwrap_or("png")
 }
 
 /// Write `image_data` to `save_path` atomically (temp file + rename) using
@@ -1544,7 +1556,7 @@ impl App {
         self.viewer.update_gpu_pipeline(params);
     }
 
-    pub(crate) fn update_viewer(&mut self, window: &mut Window, _cx: &mut Context<Self>) {
+    pub(crate) fn update_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(path) = self.app_state.current_image().cloned() {
             // Ensure viewport size is set before loading
             let viewport_size = window.viewport_size();
@@ -1560,6 +1572,7 @@ impl App {
 
             // Load the image asynchronously (non-blocking)
             let max_dim = Some(self.settings.performance.max_image_dimension);
+            crate::components::image_viewer::forget_failed_decode(&path, cx);
             self.viewer.load_image_async(path, max_dim, force_load);
 
             // State will be loaded when async load completes (in render loop)
@@ -1584,7 +1597,15 @@ impl App {
 #[cfg(test)]
 mod tests {
     // Not `use super::*`: that would bring in `gpui::test`, which shadows `#[test]`.
-    use super::save_dynamic_image_to_path;
+    use super::{same_format_extension, save_dynamic_image_to_path};
+    use std::path::Path;
+
+    #[test]
+    fn a_processed_heic_is_saved_as_a_png() {
+        assert_eq!(same_format_extension(Path::new("IMG_1.HEIC")), "png");
+        assert_eq!(same_format_extension(Path::new("a.jpg")), "jpg");
+        assert_eq!(same_format_extension(Path::new("noext")), "png");
+    }
 
     #[test]
     fn save_to_a_tga_name_writes_a_tga() {

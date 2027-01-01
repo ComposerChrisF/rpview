@@ -5,6 +5,15 @@ All notable changes to RPView will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.35.0] - 2027-01-01
+
+### Added
+- **On macOS, HEIC and HEIF photos open** (`.heic`, `.heif`, and the `.hif` of some cameras), turned upright and converted to sRGB.  They preload, filter, sort and filter by type (a new HEIC type group) like the other formats, and are added to the macOS file associations.  The operating system decodes them, so rpview ships no HEVC decoder; Windows and Linux do not open them.
+- **A processed HEIC is saved as a PNG when the save format is “same as loaded”.**  rpview cannot write HEIC.  An unprocessed one is still copied as it is.
+
+### Fixed
+- **A damaged TGA shows an error instead of a blank window**, as a damaged HEIC does.  Other formats still show the blank window (bug-0064).
+
 ## [0.34.2] - 2026-12-31
 
 ### Fixed

@@ -9,7 +9,7 @@ Common issues and solutions for rpview.
 rpview found no supported image files in the specified path.
 
 - **Check the directory** — rpview scans non-recursively.  Images in subdirectories won’t be found.
-- **Check file extensions** — supported formats: PNG, JPEG/JPG, BMP, GIF, TIFF/TIF, ICO, WebP, SVG, TGA.  Extensions are case-insensitive.  A TGA with 15- or 16-bit color, or one that carries a palette it does not use at a different depth from its pixels, is not supported and shows an error.
+- **Check file extensions** — supported formats: PNG, JPEG/JPG, BMP, GIF, TIFF/TIF, ICO, WebP, SVG, TGA, and on macOS HEIC/HEIF/HIF.  Extensions are case-insensitive.  A TGA with 15- or 16-bit color, or one that carries a palette it does not use at a different depth from its pixels, is not supported and shows an error.
 - **Use explicit paths** — pass files directly: `rpview photo1.png photo2.jpg`
 
 ### App launches but shows a blank/error screen

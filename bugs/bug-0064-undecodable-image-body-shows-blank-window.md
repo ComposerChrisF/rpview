@@ -9,7 +9,9 @@
 
 The background loader decides an image is good from its header alone: `get_image_dimensions` reads the dimensions and never decodes the pixels.  A file whose header is intact and whose body is truncated or corrupt is therefore reported as `LoaderMessage::Success`, and the viewer installs it as the current image.
 
-The pixels are decoded later, by GPUI, when the `img()` element is drawn: by GPUI’s own path loader for most formats, and by rpview’s `DecodedImageAsset` for TGA.  When that decode fails, the element draws nothing.  GPUI draws a fallback element only when one was set with `with_fallback`, and rpview sets none.  The error goes to `log::error!`, and rpview installs no logger.  The user sees the background color and nothing else.
+The pixels are decoded later, by GPUI, when the `img()` element is drawn: by GPUI’s own path loader for most formats, and by rpview’s `DecodedImageAsset` for TGA and HEIC.  When that decode fails, the element draws nothing.  GPUI draws a fallback element only when one was set with `with_fallback`, and rpview sets none.  The error goes to `log::error!`, and rpview installs no logger.  The user sees the background color and nothing else.
+
+**TGA and HEIC no longer do this** (since HEIC support was added): `render_image` asks for their `DecodedImageAsset` itself, and shows its error in `ErrorDisplay`.  The formats GPUI loads remain.
 
 `docs/TROUBLESHOOTING.md` promises otherwise: “Corrupt image file — try opening the file in another viewer.  rpview shows an error overlay for files it can’t decode.”  The overlay appears only when the header itself is unreadable.
 
@@ -17,7 +19,7 @@ It was found during the review of the change that added TGA support, which did n
 
 **Which files reach it** depends on how the `image` crate treats each format.  The reviewer’s probe (28-Dec-2026, a 200×200 image cut to half its bytes; `image` 0.25.9 and 0.25.10 gave the same results) gave:
 
-- PNG, BMP, GIF, WebP, TGA, and ICO as the `image` crate writes it (a PNG-encoded entry): dimensions read, decode fails.  These show the blank window.
+- PNG, BMP, GIF, WebP, TGA (since reported), and ICO as the `image` crate writes it (a PNG-encoded entry): dimensions read, decode fails.  These show the blank window.
 - TIFF, as the `image` crate writes it: the dimensions already fail, so the overlay appears.
 - JPEG: dimensions read and the decode _succeeds_, giving a partly filled picture with no error.  Neither fix below reports such a file; whether it should be reported at all is a separate question.
 - An ICO with BMP-encoded entries was not tried, and SVG takes another path.

@@ -644,6 +644,7 @@ fn open_image_window(
 
                 if let Some(ref path) = first_image_path {
                     let max_dim = Some(settings.performance.max_image_dimension);
+                    crate::components::image_viewer::forget_failed_decode(path, inner_cx);
                     viewer.load_image_async(path.clone(), max_dim, false);
                 } else if let Some(ref search_dir) = no_images_dir {
                     // No images found - show friendly notice (not an error)

@@ -50,6 +50,7 @@ impl SortMode {
 pub enum ImageTypeGroup {
     Bmp,
     Gif,
+    Heic,
     Ico,
     Jpeg,
     Png,
@@ -66,6 +67,7 @@ impl ImageTypeGroup {
         match self {
             ImageTypeGroup::Bmp => "BMP",
             ImageTypeGroup::Gif => "GIF",
+            ImageTypeGroup::Heic => "HEIC",
             ImageTypeGroup::Ico => "ICO",
             ImageTypeGroup::Jpeg => "JPEG",
             ImageTypeGroup::Png => "PNG",
@@ -87,6 +89,7 @@ pub fn image_type_group(path: &Path) -> ImageTypeGroup {
     match ext.as_deref() {
         Some("bmp") => ImageTypeGroup::Bmp,
         Some("gif") => ImageTypeGroup::Gif,
+        Some("heic") | Some("heif") | Some("hif") => ImageTypeGroup::Heic,
         Some("ico") => ImageTypeGroup::Ico,
         Some("jpg") | Some("jpeg") => ImageTypeGroup::Jpeg,
         Some("png") => ImageTypeGroup::Png,
@@ -445,11 +448,20 @@ mod tests {
     }
 
     #[test]
+    fn test_image_type_group_heic() {
+        for name in ["a.heic", "A.HEIC", "a.heif", "a.hif"] {
+            assert_eq!(image_type_group(Path::new(name)), ImageTypeGroup::Heic);
+        }
+        assert_eq!(ImageTypeGroup::Heic.label(), "HEIC");
+    }
+
+    #[test]
     fn test_image_type_group_order() {
         // Alphabetical by extension with JPG/JPEG merged into Jpeg slot
         // and TIF/TIFF merged into Tiff slot.
         assert!(ImageTypeGroup::Bmp < ImageTypeGroup::Gif);
-        assert!(ImageTypeGroup::Gif < ImageTypeGroup::Ico);
+        assert!(ImageTypeGroup::Gif < ImageTypeGroup::Heic);
+        assert!(ImageTypeGroup::Heic < ImageTypeGroup::Ico);
         assert!(ImageTypeGroup::Ico < ImageTypeGroup::Jpeg);
         assert!(ImageTypeGroup::Jpeg < ImageTypeGroup::Png);
         assert!(ImageTypeGroup::Png < ImageTypeGroup::Svg);

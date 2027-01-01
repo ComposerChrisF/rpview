@@ -17,7 +17,7 @@ with minimal UI distractions.
 
 ## Supported Formats
 
-PNG, JPEG, BMP, GIF (animated), TIFF, ICO, WebP (animated), SVG, TGA
+PNG, JPEG, BMP, GIF (animated), TIFF, ICO, WebP (animated), SVG, TGA, and on macOS HEIC/HEIF
 
 SVGs are re-rasterized at the current zoom level for always-crisp vector
 display.  Large SVGs use viewport-only rendering with padding for performance.
@@ -65,6 +65,7 @@ src/
     ├── color.rs               # sRGB ↔ OkLCh color space conversion
     ├── lc_presets.rs           # LC preset save/load/delete
     ├── svg.rs                 # SVG rasterization via resvg
+    ├── heic.rs                # HEIC decoding via ImageIO (macOS only)
     ├── animation.rs           # GIF/WebP frame extraction and caching
     ├── zoom.rs                # Zoom math, clamping, fit-to-window
     ├── style.rs               # Colors, spacing, format_shortcut()
@@ -296,6 +297,6 @@ user-facing text to ensure correct platform behavior.
 
 ## Future Considerations
 
-- HEIC/HEIF support (under investigation: ffmpeg subprocess or macOS-native ImageIO)
+- HEIC/HEIF support on Windows and Linux (macOS decodes it through ImageIO; rpview ships no HEVC decoder)
 - RAW image format support
 - GPU-based filter pipeline (wgpu + naga)

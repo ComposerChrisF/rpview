@@ -42,6 +42,14 @@ fn test_is_supported_image_all_formats() {
     // TGA
     assert!(is_supported_image(Path::new("test.tga")));
     assert!(is_supported_image(Path::new("test.TGA")));
+
+    // HEIC, which only macOS decodes
+    for name in ["test.heic", "test.HEIC", "test.heif", "test.hif"] {
+        assert_eq!(
+            is_supported_image(Path::new(name)),
+            cfg!(target_os = "macos")
+        );
+    }
 }
 
 #[test]

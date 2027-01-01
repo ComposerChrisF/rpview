@@ -445,6 +445,7 @@ impl Render for App {
                 self.settings.appearance.overlay_transparency,
                 self.settings.appearance.font_size_scale,
                 self.show_zoom_indicator,
+                window,
                 cx,
             ))
             // Render overlays on top with proper z-order
@@ -921,7 +922,8 @@ mod tests {
     use crate::components::ImageViewer;
     use crate::state::{AppSettings, AppState};
     use crate::{App, ToastState, build_app};
-    use gpui::{TestAppContext, WindowHandle};
+    use gpui::{TestAppContext, VisualTestContext, WindowHandle};
+    use std::path::Path;
     use std::time::{Duration, Instant};
 
     fn open_window(cx: &mut TestAppContext) -> WindowHandle<App> {
@@ -952,6 +954,48 @@ mod tests {
             .unwrap();
         cx.run_until_parked();
         window.read_with(cx, |app, _| app.toast.clone()).unwrap()
+    }
+
+    /// Whether a window shows an error after navigating to the file at `path`.
+    /// The window is a new one each time: GPUI never clears `debug_bounds`.
+    fn shows_an_error(path: &Path, cx: &mut TestAppContext) -> bool {
+        let window = open_window(cx);
+        window
+            .update(cx, |app, window, cx| {
+                app.app_state = AppState::new(vec![path.to_path_buf()]);
+                app.update_viewer(window, cx);
+            })
+            .unwrap();
+        // The header is read on a thread of its own.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while window
+            .read_with(cx, |app, _| app.viewer.is_loading)
+            .unwrap()
+        {
+            assert!(Instant::now() < deadline, "the load never ended");
+            std::thread::sleep(Duration::from_millis(5));
+            window.update(cx, |_, _, cx| cx.notify()).unwrap();
+        }
+        // A test window has no frames, so it is not redrawn after a decode.
+        cx.run_until_parked();
+        window.update(cx, |_, _, cx| cx.notify()).unwrap();
+        cx.run_until_parked();
+        VisualTestContext::from_window(window.into(), cx)
+            .debug_bounds("error-display")
+            .is_some()
+    }
+
+    #[gpui::test]
+    fn navigating_to_a_file_decodes_it_again_after_a_failure(cx: &mut TestAppContext) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("a.tga");
+        image::RgbImage::new(4, 4).save(&path).unwrap();
+        let whole = std::fs::read(&path).unwrap();
+        std::fs::write(&path, &whole[..20]).unwrap();
+        assert!(shows_an_error(&path, cx));
+
+        std::fs::write(&path, whole).unwrap();
+        assert!(!shows_an_error(&path, cx));
     }
 
     #[gpui::test]

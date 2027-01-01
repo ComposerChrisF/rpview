@@ -4,8 +4,35 @@ use std::path::{Path, PathBuf};
 
 /// Supported image extensions
 pub const SUPPORTED_EXTENSIONS: &[&str] = &[
-    "png", "jpg", "jpeg", "bmp", "gif", "tiff", "tif", "ico", "webp", "svg", "tga",
+    "png",
+    "jpg",
+    "jpeg",
+    "bmp",
+    "gif",
+    "tiff",
+    "tif",
+    "ico",
+    "webp",
+    "svg",
+    "tga",
+    #[cfg(target_os = "macos")]
+    "heic",
+    #[cfg(target_os = "macos")]
+    "heif",
+    #[cfg(target_os = "macos")]
+    "hif",
 ];
+
+/// The extensions of HEIC/HEIF files.
+pub const HEIC_EXTENSIONS: &[&str] = &["heic", "heif", "hif"];
+
+/// Check if a file is a HEIC/HEIF.  Only macOS can open one: the operating
+/// system decodes it.
+pub fn is_heic(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|s| HEIC_EXTENSIONS.iter().any(|h| s.eq_ignore_ascii_case(h)))
+}
 
 /// Check if a file is a TGA (Truevision Targa)
 pub fn is_tga(path: &Path) -> bool {
@@ -151,7 +178,7 @@ mod tests {
 
     #[test]
     fn unsupported_extensions_rejected() {
-        for ext in &["txt", "pdf", "doc", "mp4", "html", "rs", "heic"] {
+        for ext in &["txt", "pdf", "doc", "mp4", "html", "rs"] {
             let p = PathBuf::from(format!("file.{ext}"));
             assert!(!is_supported_image(&p), "expected false for .{ext}");
         }
@@ -177,6 +204,22 @@ mod tests {
         assert!(!is_svg(Path::new("photo.png")));
         assert!(!is_svg(Path::new("photo.jpg")));
         assert!(!is_svg(Path::new("noext")));
+    }
+
+    // -- is_heic --------------------------------------------------------------
+
+    #[test]
+    fn heic_is_recognized_everywhere_but_supported_only_on_macos() {
+        for name in ["a.heic", "IMG_1.HEIC", "a.heif", "DSC1.HIF"] {
+            assert!(is_heic(Path::new(name)), "{name}");
+            assert_eq!(
+                is_supported_image(Path::new(name)),
+                cfg!(target_os = "macos"),
+                "{name}"
+            );
+        }
+        assert!(!is_heic(Path::new("a.png")));
+        assert!(!is_heic(Path::new("heic")));
     }
 
     // -- is_tga ---------------------------------------------------------------

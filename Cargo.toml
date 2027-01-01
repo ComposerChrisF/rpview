@@ -1,6 +1,6 @@
 [package]
 name = "rpview"
-version = "0.34.2"
+version = "0.35.0"
 edition = "2024"
 # Never published: personal tool; tracked bugs//plans/ would otherwise ship in a crate tarball (bug-reports.md rule 3 mirror clause, 2026-08-12).
 publish = false
@@ -46,6 +46,10 @@ objc2 = "0.6"
 objc2-foundation = "0.3"
 objc2-app-kit = "0.3"
 block2 = "0.6"
+# ImageIO decodes HEIC (src/utils/heic.rs).
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["CFData", "CFDictionary", "CFNumber", "CFString"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["CGBitmapContext", "CGColorSpace", "CGContext", "CGImage"] }
+objc2-image-io = { version = "0.3.2", default-features = false, features = ["CGImageProperties", "CGImageSource", "objc2-core-graphics"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation"] }

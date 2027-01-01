@@ -3,6 +3,8 @@ pub mod file_scanner;
 pub mod filters;
 pub mod frame_cache;
 pub mod gpu_presets;
+#[cfg(target_os = "macos")]
+pub mod heic;
 pub mod image_loader;
 pub mod nearest;
 pub mod settings_io;

@@ -37,7 +37,7 @@ Unit tests are organized by module functionality:
 **Location**: `tests/file_operations_test.rs`
 
 Tests file system operations and image format detection:
-- Image format detection (PNG, JPEG, GIF, BMP, TIFF, ICO, WEBP, SVG, TGA)
+- Image format detection (PNG, JPEG, GIF, BMP, TIFF, ICO, WEBP, SVG, TGA, and HEIC on macOS)
 - Case-insensitive extension matching
 - Directory scanning with filtering
 - Alphabetical sorting (case-insensitive)
@@ -125,7 +125,7 @@ Tests end-to-end user scenarios:
 ### What’s Tested
 
 ✅ **File Operations**
-- All supported image formats (PNG, JPEG, GIF, BMP, TIFF, ICO, WEBP, SVG, TGA)
+- All supported image formats (PNG, JPEG, GIF, BMP, TIFF, ICO, WEBP, SVG, TGA, and HEIC on macOS)
 - Directory scanning and filtering
 - Alphabetical sorting (case-insensitive)
 - File/directory drop handling

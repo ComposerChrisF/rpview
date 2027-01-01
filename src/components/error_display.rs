@@ -25,6 +25,7 @@ impl ErrorDisplay {
 impl Render for ErrorDisplay {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div()
+            .debug_selector(|| "error-display".into())
             .flex()
             .flex_col()
             .size_full()

@@ -227,6 +227,11 @@ pub fn load_image(path: &Path) -> AppResult<DynamicImage> {
         return Err(AppError::FileNotFound(path.to_path_buf()));
     }
 
+    #[cfg(target_os = "macos")]
+    if crate::utils::file_scanner::is_heic(path) {
+        return crate::utils::heic::decode(path);
+    }
+
     let load_error = |e: &dyn std::fmt::Display| {
         AppError::ImageLoadError(path.to_path_buf(), format!("Failed to load image: {}", e))
     };
@@ -311,6 +316,11 @@ pub fn get_image_dimensions(path: &Path) -> AppResult<(u32, u32)> {
     // SVG files need special handling — image::ImageReader can't read them
     if crate::utils::file_scanner::is_svg(path) {
         return crate::utils::svg::get_svg_dimensions(path);
+    }
+
+    #[cfg(target_os = "macos")]
+    if crate::utils::file_scanner::is_heic(path) {
+        return crate::utils::heic::dimensions(path);
     }
 
     let reader = image::ImageReader::open(path).map_err(|e| {

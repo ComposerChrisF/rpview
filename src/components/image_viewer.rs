@@ -56,8 +56,8 @@ fn rgba_to_bgra_render_image(rgba: &image::RgbaImage) -> Arc<gpui::RenderImage> 
 
 /// GPUI asset that decodes a file with rpview's own decoder, cached by path
 /// like GPUI's own path loader.  It stands in for that loader on formats it
-/// cannot identify: GPUI picks the decoder from the file's leading bytes,
-/// and a TGA has no signature.
+/// cannot identify (GPUI picks the decoder from the file's leading bytes, and
+/// a TGA has no signature) or has no decoder for (HEIC).
 enum DecodedImageAsset {}
 
 impl Asset for DecodedImageAsset {
@@ -94,12 +94,43 @@ fn decode_to_render_image(path: &Path) -> Result<Arc<RenderImage>, ImageCacheErr
     ))))
 }
 
+/// Whether the file at `path` is displayed through `DecodedImageAsset`.
+fn is_decoded_here(path: &Path) -> bool {
+    use crate::utils::file_scanner::{is_heic, is_tga};
+    is_tga(path) || is_heic(path)
+}
+
+/// The decoded file at `path`, or `None` while it is still being decoded.
+fn use_decoded_image(
+    path: &PathBuf,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+    window.use_asset::<AssetLogger<DecodedImageAsset>>(path, cx)
+}
+
+/// Drop a failed decode of the file at `path`, so that it is tried again: the
+/// file may have been incomplete only because it was still being downloaded.
+/// GPUI would otherwise keep the failure until rpview quits.
+pub fn forget_failed_decode(path: &Path, cx: &mut App) {
+    if !is_decoded_here(path) {
+        return;
+    }
+    let path = path.to_path_buf();
+    // GPUI cannot be asked what it holds without starting a decode, so one
+    // started here is dropped too.
+    let (decode, started_here) = cx.fetch_asset::<AssetLogger<DecodedImageAsset>>(&path);
+    if started_here || matches!(decode.peek(), Some(Err(_))) {
+        cx.remove_asset::<AssetLogger<DecodedImageAsset>>(&path);
+    }
+}
+
 /// The GPUI image source that displays the file at `path`.
 fn file_image_source(path: &Path) -> ImageSource {
-    if crate::utils::file_scanner::is_tga(path) {
+    if is_decoded_here(path) {
         let path = path.to_path_buf();
         ImageSource::Custom(Arc::new(move |window, cx| {
-            window.use_asset::<AssetLogger<DecodedImageAsset>>(&path, cx)
+            use_decoded_image(&path, window, cx)
         }))
     } else {
         ImageSource::from(path.to_path_buf())
@@ -2178,6 +2209,7 @@ impl ImageViewer {
         overlay_transparency: u8,
         font_size_scale: f32,
         show_zoom_indicator: bool,
+        window: &mut Window,
         cx: &mut Context<V>,
     ) -> impl IntoElement {
         if self.is_loading {
@@ -2348,6 +2380,7 @@ impl ImageViewer {
                 overlay_transparency,
                 font_size_scale,
                 show_zoom_indicator,
+                window,
                 cx,
             )
         } else {
@@ -2355,6 +2388,7 @@ impl ImageViewer {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_image<V>(
         &self,
         loaded: &LoadedImage,
@@ -2362,6 +2396,7 @@ impl ImageViewer {
         overlay_transparency: u8,
         font_size_scale: f32,
         show_zoom_indicator: bool,
+        window: &mut Window,
         cx: &mut Context<V>,
     ) -> AnyElement {
         let (width, height) = self
@@ -2439,6 +2474,21 @@ impl ImageViewer {
                 let id = ElementId::Name(format!("filtered-{}", render_image.id.0).into());
                 (gpui::ImageSource::Render(render_image.clone()), id)
             } else {
+                // The loader read only the header, so a damaged file is first
+                // noticed here.
+                if is_decoded_here(&path)
+                    && let Some(Err(e)) = use_decoded_image(&path, window, cx)
+                {
+                    let message = match e {
+                        ImageCacheError::Asset(message) => message,
+                        e => e.to_string().into(),
+                    };
+                    let text_color = Colors::text_for_background(background_color);
+                    return div()
+                        .size_full()
+                        .child(cx.new(|_cx| ErrorDisplay::new(message).with_text_color(text_color)))
+                        .into_any_element();
+                }
                 let id = ElementId::Name(format!("image-{}", path.display()).into());
                 (file_image_source(&path), id)
             };
@@ -2600,13 +2650,13 @@ impl ImageViewer {
 }
 
 impl Render for ImageViewer {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .track_focus(&self.focus_handle)
             .focus(|s| s)
             .size_full()
             .bg(Colors::background())
-            .child(self.render_view([0x1e, 0x1e, 0x1e], 204, 1.0, true, cx))
+            .child(self.render_view([0x1e, 0x1e, 0x1e], 204, 1.0, true, window, cx))
             .into_any_element()
     }
 }
@@ -2615,10 +2665,11 @@ impl Render for ImageViewer {
 mod tests {
     // Not `use super::*`: that would bring in `gpui::test`, which shadows `#[test]`.
     use super::{
-        GpuJob, ImageViewer, RenderOutput, RenderResult, decode_to_render_image, file_image_source,
+        DecodedImageAsset, GpuJob, ImageViewer, RenderOutput, RenderResult, decode_to_render_image,
+        file_image_source, forget_failed_decode,
     };
     use crate::gpu::{UnifiedParams, VibranceParams};
-    use gpui::{ImageSource, TestAppContext};
+    use gpui::{AssetLogger, ImageSource, TestAppContext};
     use std::path::Path;
     use std::sync::{Arc, atomic::AtomicBool, mpsc};
 
@@ -2771,10 +2822,80 @@ mod tests {
         assert!(decode_to_render_image(&path).is_err());
     }
 
+    /// Whether a window showing the file at `path` ends up with an error.
+    fn shows_an_error(path: &Path, cx: &mut TestAppContext) -> bool {
+        let (viewer, cx) = cx.add_window_view(|_, cx| {
+            let mut viewer = ImageViewer::new(cx.focus_handle());
+            viewer.load_image(path.to_path_buf());
+            viewer
+        });
+        viewer.read_with(cx, |v, _| assert!(v.error_message.is_none()));
+        cx.run_until_parked();
+        // A test window has no frames, so it is not redrawn after a decode.
+        viewer.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        cx.debug_bounds("error-display").is_some()
+    }
+
+    #[gpui::test]
+    fn an_image_damaged_past_its_header_shows_an_error(cx: &mut TestAppContext) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let tga = dir.path().join("a.tga");
+        image::RgbImage::new(4, 4).save(&tga).unwrap();
+        assert!(!shows_an_error(&tga, cx));
+
+        let cut = dir.path().join("cut.tga");
+        std::fs::write(&cut, &std::fs::read(&tga).unwrap()[..20]).unwrap();
+        assert!(shows_an_error(&cut, cx));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn a_damaged_heic_shows_an_error(cx: &mut TestAppContext) {
+        let good = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/heic/quadrants.heic");
+        assert!(!shows_an_error(&good, cx));
+
+        let dir = tempfile::TempDir::new().unwrap();
+        let damaged = dir.path().join("damaged.heic");
+        let mut bytes = std::fs::read(&good).unwrap();
+        let mdat = bytes.windows(4).position(|w| w == b"mdat").unwrap();
+        bytes[mdat + 4..].fill(0);
+        std::fs::write(&damaged, bytes).unwrap();
+        assert!(shows_an_error(&damaged, cx));
+    }
+
+    #[gpui::test]
+    fn a_failed_decode_is_tried_again_once_forgotten(cx: &mut TestAppContext) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("a.tga");
+        image::RgbImage::new(4, 4).save(&path).unwrap();
+        let whole = std::fs::read(&path).unwrap();
+        std::fs::write(&path, &whole[..20]).unwrap();
+        assert!(shows_an_error(&path, cx));
+
+        std::fs::write(&path, &whole).unwrap();
+        cx.update(|cx| forget_failed_decode(&path, cx));
+        assert!(!shows_an_error(&path, cx));
+    }
+
+    #[gpui::test]
+    fn forgetting_starts_no_decode(cx: &mut TestAppContext) {
+        let path = std::path::PathBuf::from("never_shown.tga");
+        cx.update(|cx| {
+            forget_failed_decode(&path, cx);
+            // The first to ask for a decode is the one redrawn after it.
+            assert!(cx.fetch_asset::<AssetLogger<DecodedImageAsset>>(&path).1);
+        });
+    }
+
     #[test]
-    fn file_image_source_decodes_tga_itself_and_leaves_the_rest_to_gpui() {
+    fn file_image_source_decodes_tga_and_heic_itself_and_leaves_the_rest_to_gpui() {
         assert!(matches!(
             file_image_source(Path::new("shot.TGA")),
+            ImageSource::Custom(_)
+        ));
+        assert!(matches!(
+            file_image_source(Path::new("IMG_1.HEIC")),
             ImageSource::Custom(_)
         ));
         assert!(matches!(
