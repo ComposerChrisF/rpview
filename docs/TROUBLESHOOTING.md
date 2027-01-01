@@ -56,6 +56,10 @@ To change the limit permanently, edit `settings.json`:
 
 GPUI uses BGRA byte order internally.  If you see red/blue channels swapped, this is a bug — rpview handles the conversion automatically.  Please report it.
 
+### A HEIC is reported as damaged, but opens elsewhere (macOS)
+
+rpview shows “HEIC image has no readable pixels; the file may be damaged or incomplete” when macOS returns a picture that is transparent all over, which is what it does for a damaged file.  An intact HEIC that really is fully transparent looks the same to rpview, so it gets this message too.  It has nothing to display either way.
+
 ### SVG renders blurry
 
 SVGs are rasterized at 2x scale on initial load for Retina displays.  When you zoom in, rpview re-rasterizes at the current zoom level for crisp rendering.  If the SVG appears blurry at high zoom:

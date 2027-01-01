@@ -5,6 +5,14 @@ All notable changes to RPView will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.35.1] - 2027-01-01
+
+### Security
+- **`zbus` is updated to 5.19.3, for RUSTSEC-2026-0752.**  Only the Linux build uses it.
+
+### Documentation
+- **The troubleshooting page explains why a fully transparent HEIC is reported as damaged.**
+
 ## [0.35.0] - 2027-01-01
 
 ### Added

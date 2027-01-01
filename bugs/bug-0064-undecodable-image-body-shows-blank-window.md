@@ -19,7 +19,8 @@ It was found during the review of the change that added TGA support, which did n
 
 **Which files reach it** depends on how the `image` crate treats each format.  The reviewer’s probe (28-Dec-2026, a 200×200 image cut to half its bytes; `image` 0.25.9 and 0.25.10 gave the same results) gave:
 
-- PNG, BMP, GIF, WebP, TGA (since reported), and ICO as the `image` crate writes it (a PNG-encoded entry): dimensions read, decode fails.  These show the blank window.
+- PNG, BMP, GIF, WebP, and ICO as the `image` crate writes it (a PNG-encoded entry): dimensions read, decode fails.  These show the blank window.
+- TGA: dimensions read, decode fails.  This showed the blank window too, and now shows the error.
 - TIFF, as the `image` crate writes it: the dimensions already fail, so the overlay appears.
 - JPEG: dimensions read and the decode _succeeds_, giving a partly filled picture with no error.  Neither fix below reports such a file; whether it should be reported at all is a separate question.
 - An ICO with BMP-encoded entries was not tried, and SVG takes another path.
