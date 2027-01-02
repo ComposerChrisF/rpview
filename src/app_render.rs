@@ -155,12 +155,6 @@ impl Render for App {
             window.request_animation_frame();
         }
 
-        // Nearest-neighbor overlay: keep it matched to the view.
-        let nearest = self.settings.viewer_behavior.nearest_neighbor;
-        if self.viewer.update_nearest_overlay(nearest, window) {
-            window.request_animation_frame();
-        }
-
         // If still loading or processing filters, request another render to check again
         if self.viewer.is_loading || self.viewer.is_processing_filters {
             window.request_animation_frame();
@@ -169,6 +163,15 @@ impl Render for App {
         // Update viewer's viewport size from window's drawable content area
         let viewport_size = window.viewport_size();
         self.viewer.update_viewport_size(viewport_size);
+
+        // Nearest-neighbor overlay: match it to the view drawn below.
+        let nearest = self.settings.viewer_behavior.nearest_neighbor;
+        self.viewer.update_nearest_overlay(nearest, window, cx);
+        // GPUI redraws only the window that first asked for a file, and that may
+        // be another one.
+        if self.viewer.nearest_waiting {
+            window.request_animation_frame();
+        }
 
         // Set preload paths for next/previous images to prime GPU cache
         // This must happen in render() so images are preloaded BEFORE navigation occurs
@@ -922,7 +925,7 @@ mod tests {
     use crate::components::ImageViewer;
     use crate::state::{AppSettings, AppState};
     use crate::{App, ToastState, build_app};
-    use gpui::{TestAppContext, VisualTestContext, WindowHandle};
+    use gpui::{TestAppContext, VisualTestContext, WindowHandle, px, size};
     use std::path::Path;
     use std::time::{Duration, Instant};
 
@@ -956,10 +959,8 @@ mod tests {
         window.read_with(cx, |app, _| app.toast.clone()).unwrap()
     }
 
-    /// Whether a window shows an error after navigating to the file at `path`.
-    /// The window is a new one each time: GPUI never clears `debug_bounds`.
-    fn shows_an_error(path: &Path, cx: &mut TestAppContext) -> bool {
-        let window = open_window(cx);
+    /// Navigates to the file at `path`, and returns once it is on screen.
+    fn show_file(path: &Path, window: WindowHandle<App>, cx: &mut TestAppContext) {
         window
             .update(cx, |app, window, cx| {
                 app.app_state = AppState::new(vec![path.to_path_buf()]);
@@ -980,9 +981,39 @@ mod tests {
         cx.run_until_parked();
         window.update(cx, |_, _, cx| cx.notify()).unwrap();
         cx.run_until_parked();
+    }
+
+    /// Whether a window shows an error after navigating to the file at `path`.
+    /// The window is a new one each time: GPUI never clears `debug_bounds`.
+    fn shows_an_error(path: &Path, cx: &mut TestAppContext) -> bool {
+        let window = open_window(cx);
+        show_file(path, window, cx);
         VisualTestContext::from_window(window.into(), cx)
             .debug_bounds("error-display")
             .is_some()
+    }
+
+    #[gpui::test]
+    fn nearest_zoom_never_draws_the_smoothed_image(cx: &mut TestAppContext) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("a.png");
+        // Large enough that the resize below changes the fit-to-window zoom.
+        image::RgbaImage::new(600, 600).save(&path).unwrap();
+        let window = open_window(cx);
+        window
+            .update(cx, |app, _, _| {
+                app.settings.viewer_behavior.nearest_neighbor = true;
+            })
+            .unwrap();
+        show_file(&path, window, cx);
+
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.simulate_resize(size(px(500.0), px(400.0)));
+        cx.run_until_parked();
+
+        let sharp = window.read_with(&cx, |app, _| app.viewer.nearest_overlay_to_draw().is_some());
+        assert!(sharp.unwrap());
+        assert!(cx.debug_bounds("image").is_none());
     }
 
     #[gpui::test]

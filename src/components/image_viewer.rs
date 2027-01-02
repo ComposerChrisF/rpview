@@ -109,6 +109,21 @@ fn use_decoded_image(
     window.use_asset::<AssetLogger<DecodedImageAsset>>(path, cx)
 }
 
+/// The pixels `file_image_source(path)` displays, or `None` while they are
+/// still being decoded.  Only the window that asked first is redrawn once they
+/// are.
+fn use_displayed_file(
+    path: &Path,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+    if is_decoded_here(path) {
+        use_decoded_image(&path.to_path_buf(), window, cx)
+    } else {
+        window.use_asset::<ImgResourceLoader>(&path.to_path_buf().into(), cx)
+    }
+}
+
 /// Drop a failed decode of the file at `path`, so that it is tried again: the
 /// file may have been incomplete only because it was still being downloaded.
 /// GPUI would otherwise keep the failure until rpview quits.
@@ -173,7 +188,7 @@ pub(crate) enum NearestSourceId {
 }
 
 /// What a nearest-neighbor overlay depends on besides pan: when any of it
-/// changes, the overlay no longer matches the image beneath and is hidden.
+/// changes, the overlay no longer matches the image and is rendered again.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct NearestKey {
     pub source: NearestSourceId,
@@ -183,12 +198,11 @@ pub(crate) struct NearestKey {
 }
 
 /// The pixels on screen, borrowed from the viewer, for a nearest-neighbor
-/// overlay.  `id` names them cheaply; `into_pixels` gets what a worker reads.
+/// overlay.
 enum NearestSource<'a> {
     Render(&'a Arc<gpui::RenderImage>),
     Raw {
         path: &'a PathBuf,
-        decoded: Option<&'a Arc<image::RgbaImage>>,
     },
     Frame {
         path: &'a PathBuf,
@@ -201,7 +215,7 @@ impl NearestSource<'_> {
     fn id(&self) -> NearestSourceId {
         match self {
             Self::Render(r) => NearestSourceId::Render(r.id),
-            Self::Raw { path, .. } => NearestSourceId::Raw {
+            Self::Raw { path } => NearestSourceId::Raw {
                 path: (*path).clone(),
                 frame: None,
             },
@@ -209,20 +223,6 @@ impl NearestSource<'_> {
                 path: (*path).clone(),
                 frame: Some(*index),
             },
-        }
-    }
-
-    fn into_pixels(self) -> NearestPixels {
-        match self {
-            Self::Render(r) => NearestPixels::Render(r.clone()),
-            Self::Raw {
-                decoded: Some(d), ..
-            } => NearestPixels::Rgba(d.clone()),
-            Self::Raw {
-                path,
-                decoded: None,
-            } => NearestPixels::Decode(path.clone()),
-            Self::Frame { image, .. } => NearestPixels::Rgba(Arc::new(image.to_rgba8())),
         }
     }
 }
@@ -236,78 +236,33 @@ fn nearest_covers(overlay: &NearestOverlay, view: &nearest::View) -> bool {
     let x1 = ((view.viewport.0 - pan_x) / view.zoom).min(view.display_size.0 as f32);
     let y0 = (-pan_y / view.zoom).max(0.0);
     let y1 = ((view.viewport.1 - pan_y) / view.zoom).min(view.display_size.1 as f32);
-    // Allow one device pixel of rounding at each edge.
-    let slack = 1.0 / (view.zoom * view.scale_factor);
+    // Drawing rounds the overlay to whole device pixels, which closes a gap
+    // of less than half of one; the rest is margin for rounding errors.
+    let slack = 0.25 / (view.zoom * view.scale_factor);
     x1 <= x0
         || y1 <= y0
         || (ox <= x0 + slack && ox + ow >= x1 - slack && oy <= y0 + slack && oy + oh >= y1 - slack)
 }
 
-/// Worker body: render the overlay for `rect` of `view` from `pixels`.
-fn render_nearest_overlay(
-    pixels: NearestPixels,
-    view: nearest::View,
+/// Magnify the part of a `RenderImage` that `rect` of `view` shows.
+fn magnify_render(
+    render: &RenderImage,
+    view: &nearest::View,
     rect: nearest::DeviceRect,
-    key: NearestKey,
-) -> Option<NearestResult> {
-    let mut decoded = None;
-    let bgra = match pixels {
-        NearestPixels::Render(render) => {
-            let bytes = render.as_bytes(0)?;
-            let size = render.size(0);
-            let size = (size.width.0 as u32, size.height.0 as u32);
-            nearest::render(bytes, size, nearest::Layout::Bgra, &view, rect)
-        }
-        NearestPixels::Rgba(rgba) => nearest::render(
-            rgba.as_raw(),
-            rgba.dimensions(),
-            nearest::Layout::Rgba,
-            &view,
-            rect,
-        ),
-        NearestPixels::Decode(path) => {
-            let rgba = Arc::new(image_loader::load_image(&path).ok()?.to_rgba8());
-            let out = nearest::render(
-                rgba.as_raw(),
-                rgba.dimensions(),
-                nearest::Layout::Rgba,
-                &view,
-                rect,
-            );
-            decoded = Some((path, rgba));
-            out
-        }
-    };
-    let buffer = image::RgbaImage::from_raw(rect.width, rect.height, bgra)?;
-    let render = Arc::new(gpui::RenderImage::new(smallvec::SmallVec::from_elem(
-        image::Frame::new(buffer),
-        1,
-    )));
-    let image_origin = (
-        (rect.x as f32 / view.scale_factor - view.pan.0) / view.zoom,
-        (rect.y as f32 / view.scale_factor - view.pan.1) / view.zoom,
-    );
-    Some(NearestResult {
-        overlay: NearestOverlay {
-            key,
-            render,
-            image_origin,
-            device_size: (rect.width, rect.height),
-        },
-        decoded,
-    })
+) -> Option<Vec<u8>> {
+    let bytes = render.as_bytes(0)?;
+    let size = render.size(0);
+    let size = (size.width.0 as u32, size.height.0 as u32);
+    Some(nearest::render(
+        bytes,
+        size,
+        nearest::Layout::Bgra,
+        view,
+        rect,
+    ))
 }
 
-/// The pixels a nearest-neighbor worker reads.
-enum NearestPixels {
-    Render(Arc<gpui::RenderImage>),
-    Rgba(Arc<image::RgbaImage>),
-    /// Raw source not decoded yet: the worker decodes it, and hands the
-    /// result back for `decoded_rgba8` so the next render skips the decode.
-    Decode(PathBuf),
-}
-
-/// A nearest-neighbor overlay ready to draw over the image.
+/// A nearest-neighbor overlay ready to draw in place of the image.
 pub(crate) struct NearestOverlay {
     pub key: NearestKey,
     pub render: Arc<gpui::RenderImage>,
@@ -327,19 +282,6 @@ impl NearestOverlay {
             self.device_size.1 as f32 * per_device,
         )
     }
-}
-
-/// Result a nearest-neighbor worker sends back.
-struct NearestResult {
-    overlay: NearestOverlay,
-    /// Set when the worker decoded the raw source itself.
-    decoded: Option<(PathBuf, Arc<image::RgbaImage>)>,
-}
-
-/// In-flight nearest-neighbor render.  Dropping it abandons the result.
-pub(crate) struct NearestJob {
-    key: NearestKey,
-    rx: mpsc::Receiver<Option<NearestResult>>,
 }
 
 /// In-flight unified-GPU-pipeline job.  The wgpu dispatch itself can't be
@@ -557,15 +499,12 @@ pub struct ImageViewer {
     pub(crate) last_zoom_pan_change: Option<Instant>,
 
     // --- Nearest-neighbor magnification (see utils::nearest) ---
-    /// Overlay drawn over the visible part of a magnified image.
+    /// Drawn in place of a magnified image; covers its visible part.
     pub(crate) nearest_overlay: Option<NearestOverlay>,
-    /// Background render of the next overlay.
-    pub(crate) nearest_job: Option<NearestJob>,
+    /// An overlay is wanted, but the file is still being decoded.
+    pub(crate) nearest_waiting: bool,
     /// Device pixels per logical pixel, as of the last `update_nearest_overlay`.
     pub(crate) nearest_scale_factor: f32,
-    /// Last-seen view and when it last changed, to start a render only once
-    /// zoom and pan settle.
-    pub(crate) nearest_last_view: Option<(nearest::View, Instant)>,
 }
 
 impl ImageViewer {
@@ -604,9 +543,8 @@ impl ImageViewer {
             svg_reraster_cancel: None,
             last_zoom_pan_change: None,
             nearest_overlay: None,
-            nearest_job: None,
+            nearest_waiting: false,
             nearest_scale_factor: 1.0,
-            nearest_last_view: None,
         }
     }
 
@@ -661,16 +599,7 @@ impl ImageViewer {
 
     /// Update viewport size and recalculate fit-to-window if needed
     pub fn update_viewport_size(&mut self, size: Size<Pixels>) {
-        let size_changed = self
-            .viewport_size
-            .map(|old| {
-                let width_diff: f32 = (old.width - size.width).into();
-                let height_diff: f32 = (old.height - size.height).into();
-                width_diff.abs() > 1.0 || height_diff.abs() > 1.0
-            })
-            .unwrap_or(true);
-
-        if size_changed {
+        if self.viewport_size != Some(size) {
             self.viewport_size = Some(size);
 
             // If we're in fit-to-window mode, recalculate
@@ -1715,9 +1644,6 @@ impl ImageViewer {
 
     // --- Nearest-neighbor magnification (see utils::nearest) ---
 
-    /// How long zoom and pan must stay still before a new overlay is rendered.
-    const NEAREST_SETTLE: std::time::Duration = std::time::Duration::from_millis(120);
-
     /// The current view, or `None` before the viewport is known.
     fn nearest_view(&self) -> Option<nearest::View> {
         let viewport = self.viewport_size?;
@@ -1732,8 +1658,7 @@ impl ImageViewer {
 
     /// The pixels on screen, in the renderer's priority order (saved slot →
     /// GPU pipeline → filtered → raw).  `None` for an SVG, which is
-    /// re-rasterized sharp instead, and while an animation plays, where an
-    /// overlay would trail the frame beneath it.
+    /// re-rasterized sharp instead, and while an animation plays.
     fn nearest_source(&self) -> Option<NearestSource<'_>> {
         if let Some(slot) = self.active_slot {
             let saved = self.saved_slots[(slot - 3) as usize].as_ref()?;
@@ -1765,15 +1690,12 @@ impl ImageViewer {
                     .get(a.current_frame)?
                     .image,
             }),
-            None => Some(NearestSource::Raw {
-                path: &loaded.path,
-                decoded: loaded.decoded_rgba8.as_ref(),
-            }),
+            None => Some(NearestSource::Raw { path: &loaded.path }),
         }
     }
 
     /// The overlay to draw this frame, if one matches what is on screen.
-    fn nearest_overlay_to_draw(&self) -> Option<&NearestOverlay> {
+    pub(crate) fn nearest_overlay_to_draw(&self) -> Option<&NearestOverlay> {
         let overlay = self.nearest_overlay.as_ref()?;
         let view = self.nearest_view()?;
         let current = NearestKey {
@@ -1794,90 +1716,65 @@ impl ImageViewer {
     }
 
     /// Keep the nearest-neighbor overlay in step with the view.  Call once
-    /// per frame from the render loop; `enabled` is the user's setting.
-    /// Returns true while another frame is needed: zoom or pan is still
-    /// settling, or a render is in flight.
-    pub fn update_nearest_overlay(&mut self, enabled: bool, window: &mut Window) -> bool {
+    /// per frame, after anything that changes the view; `enabled` is the
+    /// user's setting.  The overlay is rendered here, not in the background,
+    /// so that the image is never drawn smoothed first and sharp later.
+    pub fn update_nearest_overlay(&mut self, enabled: bool, window: &mut Window, cx: &mut App) {
         self.nearest_scale_factor = window.scale_factor();
-        let wanted = match (enabled, self.nearest_view()) {
-            (true, Some(view)) if nearest::magnifies(&view) => {
-                self.nearest_source().map(|s| (view, s.id()))
-            }
-            _ => None,
-        };
+        self.nearest_waiting = false;
+        let wanted = self
+            .nearest_view()
+            .filter(|view| enabled && nearest::magnifies(view))
+            .and_then(|view| Some((view, self.nearest_source()?)));
         let Some((view, source)) = wanted else {
             self.replace_nearest_overlay(None, window);
-            self.nearest_job = None;
-            self.nearest_last_view = None;
-            return false;
+            return;
         };
         let key = NearestKey {
-            source,
+            source: source.id(),
             display_size: view.display_size,
             zoom: view.zoom,
             scale_factor: view.scale_factor,
         };
-
-        // Install a finished render if it still matches.
-        if let Some(job) = &self.nearest_job {
-            match job.rx.try_recv() {
-                Ok(result) => {
-                    self.nearest_job = None;
-                    if let Some(result) = result {
-                        if let Some((path, decoded)) = result.decoded
-                            && let Some(loaded) = self.current_image.as_mut()
-                            && loaded.path == path
-                            && loaded.decoded_rgba8.is_none()
-                        {
-                            loaded.decoded_rgba8 = Some(decoded);
-                        }
-                        if result.overlay.key == key {
-                            self.replace_nearest_overlay(Some(result.overlay), window);
-                        }
-                    }
-                }
-                Err(mpsc::TryRecvError::Empty) => {}
-                Err(mpsc::TryRecvError::Disconnected) => self.nearest_job = None,
-            }
-        }
-
-        if self.nearest_overlay.as_ref().is_some_and(|o| o.key != key) {
-            self.replace_nearest_overlay(None, window);
-        }
         if self
             .nearest_overlay
             .as_ref()
-            .is_some_and(|o| nearest_covers(o, &view))
+            .is_some_and(|o| o.key == key && nearest_covers(o, &view))
         {
-            return self.nearest_job.is_some();
+            return;
         }
 
-        // Wait for zoom and pan to settle before rendering.
-        let settled = match self.nearest_last_view {
-            Some((last, since)) if last == view => since.elapsed() >= Self::NEAREST_SETTLE,
-            _ => {
-                self.nearest_last_view = Some((view, Instant::now()));
-                false
-            }
-        };
-        if !settled || self.nearest_job.as_ref().is_some_and(|j| j.key == key) {
-            return true;
-        }
-
-        let Some(rect) = nearest::plan_rect(&view, nearest::PAD_FRACTION) else {
-            return false;
-        };
-        let Some(pixels) = self.nearest_source().map(NearestSource::into_pixels) else {
-            return false;
-        };
-        let (tx, rx) = mpsc::channel();
-        let job_key = key.clone();
-        std::thread::spawn(move || {
-            let _ = tx.send(render_nearest_overlay(pixels, view, rect, job_key));
+        let mut waiting = false;
+        let overlay = nearest::plan_rect(&view, nearest::PAD_FRACTION).and_then(|rect| {
+            let bgra = match source {
+                NearestSource::Render(render) => magnify_render(render, &view, rect)?,
+                NearestSource::Raw { path } => {
+                    let file = use_displayed_file(path, window, cx);
+                    waiting = file.is_none();
+                    magnify_render(&*file?.ok()?, &view, rect)?
+                }
+                NearestSource::Frame { image, .. } => {
+                    let rgba = image.to_rgba8();
+                    let size = rgba.dimensions();
+                    nearest::render(&rgba, size, nearest::Layout::Rgba, &view, rect)
+                }
+            };
+            let buffer = image::RgbaImage::from_raw(rect.width, rect.height, bgra)?;
+            Some(NearestOverlay {
+                key,
+                render: Arc::new(RenderImage::new(smallvec::SmallVec::from_elem(
+                    image::Frame::new(buffer),
+                    1,
+                ))),
+                image_origin: (
+                    (rect.x as f32 / view.scale_factor - view.pan.0) / view.zoom,
+                    (rect.y as f32 / view.scale_factor - view.pan.1) / view.zoom,
+                ),
+                device_size: (rect.width, rect.height),
+            })
         });
-        // Replacing a job abandons it: its send fails once it finishes.
-        self.nearest_job = Some(NearestJob { key, rx });
-        true
+        self.nearest_waiting = waiting;
+        self.replace_nearest_overlay(overlay, window);
     }
 
     // --- SVG dynamic re-rasterization methods ---
@@ -2499,20 +2396,13 @@ impl ImageViewer {
                 | ((background_color[1] as u32) << 8)
                 | (background_color[2] as u32)))
             .overflow_hidden()
-            .relative()
-            .child(
-                img(image_source)
-                    .id(image_id)
-                    .w(px(zoomed_width as f32))
-                    .h(px(zoomed_height as f32))
-                    .absolute()
-                    .left(px(pan_x))
-                    .top(px(pan_y)),
-            );
+            .relative();
 
         // Nearest-neighbor overlay: the visible part pre-magnified to one
         // texel per device pixel.  Placed on whole device pixels, which
         // GPUI's layout keeps, so its bilinear sampler reproduces it exactly.
+        // It replaces the image: over it, translucent pixels would be blended
+        // twice.
         if let Some(overlay) = self.nearest_overlay_to_draw() {
             let s = overlay.key.scale_factor;
             let (ox, oy) = overlay.image_origin;
@@ -2523,11 +2413,23 @@ impl ImageViewer {
                     .id(ElementId::Name(
                         format!("nearest-{}", overlay.render.id.0).into(),
                     ))
+                    .debug_selector(|| "nearest-overlay".into())
                     .w(px(overlay.device_size.0 as f32 / s))
                     .h(px(overlay.device_size.1 as f32 / s))
                     .absolute()
                     .left(px(left))
                     .top(px(top)),
+            );
+        } else if !self.nearest_waiting {
+            container = container.child(
+                img(image_source)
+                    .id(image_id)
+                    .debug_selector(|| "image".into())
+                    .w(px(zoomed_width as f32))
+                    .h(px(zoomed_height as f32))
+                    .absolute()
+                    .left(px(pan_x))
+                    .top(px(pan_y)),
             );
         }
 
@@ -2669,8 +2571,11 @@ mod tests {
         file_image_source, forget_failed_decode,
     };
     use crate::gpu::{UnifiedParams, VibranceParams};
-    use gpui::{AssetLogger, ImageSource, TestAppContext};
-    use std::path::Path;
+    use gpui::{
+        AssetLogger, Context, Entity, ImageSource, IntoElement, Render, TestAppContext,
+        VisualTestContext, Window, px, size,
+    };
+    use std::path::{Path, PathBuf};
     use std::sync::{Arc, atomic::AtomicBool, mpsc};
 
     /// A viewer showing a 2 × 1 image, last processed at 2×, whose next GPU
@@ -2902,5 +2807,132 @@ mod tests {
             file_image_source(Path::new("photo.png")),
             ImageSource::Resource(_)
         ));
+    }
+
+    /// Draws the viewer as the app does, with nearest-neighbor zoom on.
+    struct NearestView(ImageViewer);
+
+    impl Render for NearestView {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            self.0.update_viewport_size(window.viewport_size());
+            self.0.update_nearest_overlay(true, window, cx);
+            self.0.render_view([0; 3], 204, 1.0, false, window, cx)
+        }
+    }
+
+    /// A window about to show the file at `path`.
+    fn nearest_window(
+        path: PathBuf,
+        cx: &mut TestAppContext,
+    ) -> (Entity<NearestView>, &mut VisualTestContext) {
+        cx.add_window_view(|_, cx| {
+            let mut viewer = ImageViewer::new(cx.focus_handle());
+            viewer.load_image(path);
+            NearestView(viewer)
+        })
+    }
+
+    /// Whether there is an overlay to draw, and whether the plain image was
+    /// drawn.  GPUI never clears `debug_bounds`, so the overlay's would not
+    /// show that it is gone.
+    fn drawn(view: &Entity<NearestView>, cx: &mut VisualTestContext) -> (bool, bool) {
+        (
+            view.read_with(cx, |v, _| v.0.nearest_overlay_to_draw().is_some()),
+            cx.debug_bounds("image").is_some(),
+        )
+    }
+
+    /// Apply `change`, redraw once, and return what was `drawn`.
+    fn redraw(
+        view: &Entity<NearestView>,
+        cx: &mut VisualTestContext,
+        change: impl FnOnce(&mut ImageViewer),
+    ) -> (bool, bool) {
+        view.update(cx, |v, cx| {
+            change(&mut v.0);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        drawn(view, cx)
+    }
+
+    #[gpui::test]
+    fn a_magnified_image_is_only_ever_drawn_as_its_nearest_overlay(cx: &mut TestAppContext) {
+        let dir = tempfile::TempDir::new().unwrap();
+        for name in ["a.png", "a.tga"] {
+            let path = dir.path().join(name);
+            image::RgbaImage::from_pixel(4, 4, image::Rgba([200, 100, 50, 128]))
+                .save(&path)
+                .unwrap();
+            let (view, cx) = nearest_window(path, cx);
+
+            // Not decoded yet: nothing, rather than the smoothed image.
+            assert_eq!(drawn(&view, cx), (false, false), "{name}");
+            // Decoded: the overlay at once, and not over the image, where
+            // translucent pixels would be blended twice.
+            cx.run_until_parked();
+            assert_eq!(redraw(&view, cx, |_| {}), (true, false), "{name}");
+            // The same when the view changes.
+            let shown = redraw(&view, cx, |v| v.zoom_in(1.5));
+            assert_eq!(shown, (true, false), "{name}");
+            let shown = redraw(&view, cx, |v| v.pan(-3000.0, -20.0));
+            assert_eq!(shown, (true, false), "{name}");
+            // And when a processed version takes its place.
+            let shown = redraw(&view, cx, |v| {
+                let loaded = v.current_image.as_mut().unwrap();
+                loaded.filtered_render = Some(render_output(4, 4).0);
+            });
+            assert_eq!(shown, (true, false), "{name}");
+        }
+    }
+
+    #[gpui::test]
+    fn the_nearest_overlay_fills_the_window_at_every_pan(cx: &mut TestAppContext) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("a.png");
+        image::RgbImage::new(200, 200).save(&path).unwrap();
+        let (view, cx) = nearest_window(path, cx);
+        // The second resize is as small as one can be.
+        for width in [400.0, 401.0] {
+            cx.simulate_resize(size(px(width), px(300.0)));
+            redraw(&view, cx, |_| {});
+        }
+        redraw(&view, cx, |v| {
+            v.image_state.is_fit_to_window = false;
+            v.image_state.zoom = 10.0;
+            v.image_state.pan = (-800.0, -800.0);
+        });
+
+        // By one device pixel at a time, past the overlay's padding each way.
+        for (dx, dy) in [(0.5, 0.0), (-0.5, 0.0), (0.0, 0.5), (0.0, -0.5)] {
+            for _ in 0..150 {
+                redraw(&view, cx, |v| v.pan(dx, dy));
+                let drawn = cx.debug_bounds("nearest-overlay").unwrap();
+                let window = cx.update(|window, _| window.viewport_size());
+                assert!(
+                    drawn.left() <= px(0.0)
+                        && drawn.top() <= px(0.0)
+                        && drawn.right() >= window.width
+                        && drawn.bottom() >= window.height,
+                    "{drawn:?}"
+                );
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn an_image_that_is_not_magnified_is_drawn_plain(cx: &mut TestAppContext) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("a.png");
+        image::RgbImage::new(4, 4).save(&path).unwrap();
+        let (view, cx) = nearest_window(path, cx);
+        cx.run_until_parked();
+        assert_eq!(redraw(&view, cx, |_| {}), (true, false));
+
+        let shown = redraw(&view, cx, |v| {
+            v.image_state.is_fit_to_window = false;
+            v.image_state.zoom = 0.5;
+        });
+        assert_eq!(shown, (false, true));
     }
 }

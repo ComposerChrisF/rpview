@@ -3,8 +3,8 @@
 //! GPUI 0.2.2 samples every image through a hard-coded bilinear sampler
 //! (`atlas_texture_sampler` in its `shaders.metal`), so a magnified image
 //! blurs and there is no sampler to switch.  To show hard pixel edges, the
-//! viewer overlays the visible part of the image already magnified on the
-//! CPU to screen resolution: one texel per device pixel, which the bilinear
+//! viewer draws the visible part of the image already magnified on the CPU
+//! to screen resolution: one texel per device pixel, which the bilinear
 //! sampler then draws unchanged.  This module holds the geometry and the
 //! pixel replication; `ImageViewer` owns the overlay's lifecycle.
 

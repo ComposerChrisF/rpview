@@ -5,6 +5,12 @@ All notable changes to RPView will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.35.2] - 2027-01-01
+
+### Fixed
+- **With nearest-neighbor zoom on, an image is drawn once, as it should look.**  A magnified image used to appear smoothed and be redrawn sharp an eighth of a second later, on opening it and after every zoom.  The sharp version is now ready in the same frame.
+- **Nearest-neighbor zoom no longer makes translucent images look too solid.**  The sharp version was drawn over the smoothed one, so translucent pixels were blended twice; it now takes its place.
+
 ## [0.35.1] - 2027-01-01
 
 ### Security

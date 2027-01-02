@@ -182,7 +182,7 @@ time — useful if you’re done browsing and just want to work with one file.
 | `B` | Toggle dark / light background |
 | `N` | Toggle nearest-neighbor zoom (hard pixel edges when magnified) |
 
-Nearest-neighbor zoom applies once an image is magnified past one screen pixel per image pixel.  It sharpens after zoom and pan settle, and is off for SVGs and while an animation plays.  The setting persists, and is also in Settings > Viewer Behavior.
+Nearest-neighbor zoom applies once an image is magnified past one screen pixel per image pixel.  It is off for SVGs and while an animation plays.  The setting persists, and is also in Settings > Viewer Behavior.
 
 The background toggle is especially useful for transparent PNGs and SVGs — flip
 between dark and light to check edges and transparency.
